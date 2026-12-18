@@ -68,6 +68,16 @@ legend{font-size:13px;color:var(--muted)}
 #classes label{margin:0;min-height:38px}
 input[type=checkbox]{width:17px;height:17px}
 #location-map{height:280px}
+
+/* ── Calibración, semáforos y ayuda ─────────────────────────────────── */
+#cal-note{font:11px var(--mono);color:var(--muted)}
+#semaforos-list p{margin:0;padding:7px 0;font:13px var(--mono);color:var(--text);border-bottom:1px solid var(--line)}
+#semaforos-list p:last-child{border-bottom:0}
+#calibrar,#ayuda{width:min(430px,94vw)}
+#calibrar .pad,#ayuda .pad{max-height:76svh;overflow-y:auto}
+#ayuda h3{font:600 14px system-ui;color:var(--text);margin:18px 0 4px}
+#ayuda h3:first-of-type{margin-top:4px}
+#ayuda p{margin-bottom:8px}
 #alert-container{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);width:min(92%,460px);z-index:1000}
 .alert{display:flex;gap:10px;align-items:center;background:var(--panel);border:1px solid var(--cyan);padding:12px;border-radius:5px}
 .alert svg{width:18px;flex:none}.alert button{margin-left:auto}

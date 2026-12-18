@@ -26,9 +26,18 @@ const state = {
 const IS_MOBILE = /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent)
                   || ('ontouchstart' in window && screen.width < 1024);
 
-let detector, tracker, counter;
+let detector, tracker, counter, analitica;
+let calibracion;              // Calibracion (homografía imagen→suelo)
+let semaforos = [];           // Semaforo[]
+let semaforosNorm = [];       // ROIs normalizadas persistidas
+let semaforosAuto = true;     // YOLO propone semáforos
+let umbralQuieto = 3;         // km/h
 let video, canvas, ctx;
 let map, mapMarker;
+
+const LS_CAL = 'yoloconteo.calibracion';
+const LS_SEM = 'yoloconteo.semaforos';
+const LS_CFG = 'yoloconteo.config';
 
 
 /* ── Helpers DOM ──────────────────────────────────────────────────────────── */
@@ -48,6 +57,9 @@ document.addEventListener('DOMContentLoaded', async () => {
   detector = new Detector();
   tracker = new Tracker();
   counter = new Counter({onCross:logCross,categories:Object.keys(CAT_LABELS)});
+  analitica = new Analitica();
+  calibracion = new Calibracion();
+  cargarPersistencia();
   setupPanel();
   updateUI();
   enumerateCameras();
@@ -183,6 +195,8 @@ async function startCamera() {
     ctx = canvas.getContext('2d');
 
     counter.setFrameSize(vw, vh);
+    if (calibracion.puntosNorm) calibracion.rehidratar(vw, vh);
+    rehidratarSemaforos(vw, vh);
     state.sessionId = new Date().toISOString().slice(0, 19).replace(/[:-]/g, '');
     state.crossLog  = [];
 
@@ -215,7 +229,7 @@ function stopCamera() {
 let _loopRunning = false;
 let epoch = 0, lastSample = 0;
 const snapshot = document.createElement('canvas');
-let editing = false, first = null;
+let editing = false, first = null, editMode = 'gates', puntosCalib = [];
 
 async function detectionLoop() {
   if (!state.running) { _loopRunning = false; return; }
@@ -235,8 +249,12 @@ async function detectionLoop() {
       snapshot.getContext('2d').drawImage(video,0,0);
       const detections = await detector.detect(snapshot,canvas.width,canvas.height);
       if (token===epoch && state.running && !state.paused) {
-        const tracked=tracker.update(detections.filter(d=>CATEGORIES.includes(d.categoria)),now);
-        if (!editing) counter.process(tracked);
+        const tracked=tracker.update(detections,now);
+        const visibles=tracked.filter(d=>CATEGORIES.includes(d.categoria));
+        if (!editing) counter.process(visibles);
+        analitica.actualizar(visibles,calibracion,now);
+        muestrearSemaforos(now);
+        asistirSemaforos(tracked,now);
         ctx.drawImage(snapshot,0,0);
         drawAnnotations(ctx,tracked);
         state.fps=lastSample ? Math.round(1000/(now-lastSample)) : 0;
@@ -279,6 +297,48 @@ function drawAnnotations(ctx, tracked) {
   }
   ctx.restore();
 
+  // ── Rejilla de calibración proyectada sobre el suelo ──
+  if (calibracion.activa) {
+    const paso = _pasoRejilla(calibracion.ancho);
+    ctx.save();
+    ctx.strokeStyle = 'rgba(57,248,218,.30)';
+    ctx.lineWidth = 1;
+    for (const [x1,y1,x2,y2] of calibracion.homografia.rejilla(calibracion.ancho,calibracion.fondo,paso)) {
+      ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // ── Puntos de calibración en edición ──
+  if (editMode==='calibrar') {
+    ctx.save();
+    ctx.fillStyle='#fbbf24';
+    puntosCalib.forEach(([x,y],i)=>{
+      ctx.beginPath();ctx.arc(x,y,9,0,2*Math.PI);ctx.fill();
+      ctx.fillStyle='#05080d';
+      ctx.font='bold 12px system-ui';
+      ctx.fillText(String(i+1),x-4,y+4);
+      ctx.fillStyle='#fbbf24';
+    });
+    ctx.restore();
+  }
+
+  // ── ROIs de semáforos ──
+  for (const s of semaforos) {
+    const [x1,y1,x2,y2]=s.roi;
+    ctx.save();
+    ctx.strokeStyle=s.provisional?'rgba(255,93,93,.55)':'#ff5d5d';
+    ctx.lineWidth=2;
+    ctx.setLineDash(s.provisional?[6,4]:[]);
+    ctx.strokeRect(x1,y1,x2-x1,y2-y1);
+    ctx.setLineDash([]);
+    const color={rojo:'#ff5d5d',ambar:'#fbbf24',verde:'#32bc91',oscuro:'#93a9bd'}[s.estado];
+    ctx.fillStyle=color;
+    ctx.font='bold 14px system-ui';
+    ctx.fillText('S'+s.id+' '+(SEMAFORO_ETIQUETAS[s.estado]||'').slice(0,6),x1,Math.max(14,y1-6));
+    ctx.restore();
+  }
+
   // ── Detecciones ────────────────────────────────────────────────────
   for (const det of tracked) {
     const [x1, y1, x2, y2] = det.bbox;
@@ -311,6 +371,19 @@ function drawAnnotations(ctx, tracked) {
     ctx.fillRect(x1, ly, metrics.width + 6, lh);
     ctx.fillStyle = '#000';
     ctx.fillText(label, x1 + 3, ly + 12);
+
+    // Velocidad medida (bajo el bbox)
+    const o = analitica.objetos.get(det.trackId);
+    if (o && o.vEma != null) {
+      const txt = o.vEma < umbralQuieto ? 'quieto' : o.vEma.toFixed(0)+' km/h';
+      ctx.font = 'bold 14px system-ui';
+      const mw = ctx.measureText(txt).width;
+      const my = Math.min(y2 + 4, canvas.height - 20);
+      ctx.fillStyle = 'rgba(5,8,13,.75)';
+      ctx.fillRect(x1, my, mw + 8, 19);
+      ctx.fillStyle = o.vEma < umbralQuieto ? '#93a9bd' : '#39f8da';
+      ctx.fillText(txt, x1 + 4, my + 14);
+    }
   }
 }
 
@@ -400,12 +473,15 @@ function updateStatusUI(status) {
   $('video-canvas').hidden=!state.running;
   $('example').hidden=state.running;
   $('add').disabled=!state.running;
+  $('btn-calibrar').disabled=!state.running;
+  $('btn-semaforo').disabled=!state.running;
   $('flip').disabled=$('undo').disabled=!counter.gates.length;
   if (!state.running) {
     $('live').textContent='';
     $('fps-badge').textContent='— fps';
     $('simple').hidden=!!counter.gates.length;
     $('guide').textContent='Inicia la cámara fija y comprueba los accesos antes de medir.';
+    updateAnaliticaUI();
   }
   const btnStart = $('btn-start');
   const btnPause = $('btn-pause');
@@ -512,6 +588,7 @@ function clearStudy() {
   clock(state.running && !state.paused && !editing);
   epoch++;
   lastSample=0;
+  analitica.reset();
   $('live').textContent='';
   counter.reset();
   tracker.reset();
@@ -541,10 +618,19 @@ function configureGates() {
     clock(state.running && !state.paused && !editing);
     $('flip').disabled=$('undo').disabled=!counter.gates.length || editing;
     $('simple').hidden=counter.gates.length>0 || editing;
-    $('add').textContent=editing?'Cancelar':'+ Acceso';
-    $('guide').textContent=editing ?
-      (first?'Toca el extremo final.':'Toca el primer extremo. Conteo suspendido.') :
-      'La flecha marca la entrada. Para una rotonda, apunta todas hacia el centro.';
+    $('add').textContent=editing&&editMode==='gates'?'Cancelar':'+ Acceso';
+    $('btn-calibrar').textContent=editing&&editMode==='calibrar'?'Cancelar':'Calibrar';
+    $('btn-semaforo').textContent=editing&&editMode==='semaforo'?'Cancelar':'+ Semáforo';
+    $('guide').textContent=
+      editing && editMode==='calibrar'
+        ? (puntosCalib.length<4
+            ? `Toca 4 puntos del suelo en este orden: izq-inf → der-inf → der-sup → izq-sup. (${puntosCalib.length+1}/4)`
+            : 'Puntos recogidos. Introduce las medidas reales.')
+        : editing && editMode==='semaforo'
+          ? (first?'Toca la esquina opuesta.':'Toca una esquina del semáforo. Conteo suspendido.')
+          : editing
+            ? (first?'Toca el extremo final.':'Toca el primer extremo. Conteo suspendido.')
+            : 'La flecha marca la entrada. Para una rotonda, apunta todas hacia el centro.';
     if (state.running && snapshot.width===canvas.width && snapshot.height===canvas.height) {
       ctx.drawImage(snapshot,0,0);
       drawAnnotations(ctx,[]);
@@ -555,20 +641,51 @@ function configureGates() {
     fn();
     first=null;
     editing=false;
+    editMode='gates';
     guide();
     clearStudy();
   }
-  $('add').onclick=()=>{
+  function toggleModo(modo) {
     if (!state.running) return showAlert('Inicia la cámara primero');
-    editing=!editing;
-    first=null;
-    tracker.tracks.clear();
+    if (editing && editMode===modo) { editing=false; editMode='gates'; first=null; puntosCalib=[]; }
+    else {
+      editing=true; editMode=modo; first=null;
+      if (modo==='calibrar') puntosCalib=[];
+      tracker.tracks.clear();
+    }
     guide();
-  };
+  }
+
+  $('add').onclick=()=>toggleModo('gates');
+  $('btn-calibrar').onclick=()=>toggleModo('calibrar');
+  $('btn-semaforo').onclick=()=>toggleModo('semaforo');
   $('video-canvas').onclick=e=>{
     if (!editing) return;
     const r=e.currentTarget.getBoundingClientRect();
-    const point=[(e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height];
+    const u=(e.clientX-r.left)/r.width, v=(e.clientY-r.top)/r.height;
+    if (editMode==='calibrar') {
+      puntosCalib.push([u*canvas.width, v*canvas.height]);
+      if (puntosCalib.length<4) { guide(); return; }
+      $('calibrar').showModal();
+      return;
+    }
+    if (editMode==='semaforo') {
+      const point=[u,v];
+      if (!first) { first=point; guide(); return; }
+      if (Math.hypot((first[0]-point[0])*canvas.width,(first[1]-point[1])*canvas.height)<12)
+        return showAlert('Separa más las esquinas');
+      const x1=Math.min(first[0],point[0])*canvas.width, x2=Math.max(first[0],point[0])*canvas.width;
+      const y1=Math.min(first[1],point[1])*canvas.height, y2=Math.max(first[1],point[1])*canvas.height;
+      first=null; editing=false; editMode='gates';
+      const s=new Semaforo(semaforos.length+1,[x1,y1,x2,y2]);
+      semaforos.push(s);
+      guardarSemaforos();
+      guide();
+      updateSemaforosUI();
+      showAlert('Semáforo S'+s.id+' marcado. Leyendo su color…','success');
+      return;
+    }
+    const point=[u,v];
     if (!first) {first=point;guide();return;}
     if (Math.hypot(first[0]-point[0],first[1]-point[1])<.04)
       return showAlert('Separa más los extremos');
@@ -585,6 +702,164 @@ function configureGates() {
 }
 
 /* ══════════════════════════════════════════════════════════════════════════════
+   Calibración, semáforos y analítica
+   ══════════════════════════════════════════════════════════════════════════════ */
+
+function _pasoRejilla(ancho) {
+  const raw=ancho/10;
+  for (const p of [0.5,1,2,2.5,5,10,20,25,50,100]) if (p>=raw) return p;
+  return Math.ceil(raw/100)*100;
+}
+
+function aplicarCalibracion() {
+  const ancho=parseFloat(String($('calib-ancho').value).replace(',','.'));
+  const fondo=parseFloat(String($('calib-fondo').value).replace(',','.'));
+  if (!(ancho>0 && fondo>0)) {
+    $('calib-error').textContent='Introduce ancho y fondo en metros.';
+    return;
+  }
+  if (calibracion.fijar(puntosCalib,ancho,fondo,canvas.width,canvas.height)) {
+    guardarCalibracion();
+    $('calib-error').textContent='';
+    showAlert(`Calibrado ${ancho}×${fondo} m · error ${calibracion.errorPx.toFixed(1)} px`,'success');
+    if (calibracion.errorPx>20)
+      showAlert('La rejilla no encaja bien: revisa los puntos o usa un rectángulo mayor','warning',6000);
+  } else {
+    $('calib-error').textContent='Puntos degenerados: toca cuatro esquinas bien separadas.';
+    return;
+  }
+  editing=false; editMode='gates'; puntosCalib=[];
+  guide();
+  updateAnaliticaUI();
+}
+
+function quitarCalibracion() {
+  if (!calibracion.activa) return showAlert('No hay calibración activa.');
+  if (!confirm('¿Quitar la calibración? Las velocidades volverán a estar desactivadas.')) return;
+  calibracion.quitar();
+  try { localStorage.removeItem(LS_CAL); } catch {}
+  guide();
+  updateAnaliticaUI();
+  showAlert('Calibración quitada','info');
+}
+
+/* ── Semáforos ─────────────────────────────────────────────────────────── */
+
+function muestrearSemaforos(now) {
+  if (!semaforos.length) return;
+  const sctx=snapshot.getContext('2d');
+  for (const s of semaforos) s.muestrear(sctx,now);
+}
+
+const _semaforoVisto=new Map();
+function asistirSemaforos(tracked,now) {
+  if (!semaforosAuto) return;
+  let nuevos=0;
+  for (const d of tracked) {
+    if (d.categoria!=='semaforos') continue;
+    const [x1,y1,x2,y2]=d.bbox;
+    const m=Math.max(8,(x2-x1)*.25);
+    const caja=[x1-m,y1-m,x2+m,y2+m];
+    for (const s of semaforos) if (s.solapa(caja)) s._ultimaDet=now;
+    if (semaforos.some(s=>s.solapa(caja))) continue;
+    if (semaforos.filter(s=>s.provisional).length>=4) continue;
+    // Estabilidad: dos detecciones seguidas en la misma zona
+    const clave=Math.round((x1+x2)/2/48)+','+Math.round((y1+y2)/2/48);
+    _semaforoVisto.set(clave,(_semaforoVisto.get(clave)||0)+1);
+    if (_semaforoVisto.get(clave)>=2) {
+      const s=new Semaforo(semaforos.length+1,caja,true);
+      s._ultimaDet=now;
+      semaforos.push(s);
+      nuevos++;
+    }
+  }
+  const antes=semaforos.length;
+  semaforos=semaforos.filter(s=>!s.provisional || now-(s._ultimaDet||0)<10000);
+  semaforos.forEach((s,i)=>s.id=i+1);
+  if (nuevos || semaforos.length!==antes) { guardarSemaforos(); updateSemaforosUI(now); }
+}
+
+function updateSemaforosUI(ahora=performance.now()) {
+  const sec=$('semaforos-section');
+  if (!sec) return;
+  sec.hidden=!semaforos.length;
+  $('semaforos-count').textContent=semaforos.length+' ';
+  const list=$('semaforos-list');
+  list.replaceChildren();
+  for (const s of semaforos) {
+    const p=document.createElement('p');
+    const ult=s._timeline[s._timeline.length-1];
+    const hace=ult?Math.round((ahora-ult.t)/1000):null;
+    p.textContent=`S${s.id} · ${SEMAFORO_ETIQUETAS[s.estado]}`+
+      (hace!=null?' · hace '+hace+' s':'')+(s.provisional?' · auto':'');
+    list.append(p);
+  }
+  if (!semaforos.length)
+    list.textContent='Marca un semáforo con «+ Semáforo» o déjalo a la detección automática.';
+}
+
+/* ── Persistencia ──────────────────────────────────────────────────────── */
+
+function guardarCalibracion() {
+  try { localStorage.setItem(LS_CAL,JSON.stringify(calibracion.aJSON())); } catch {}
+}
+function guardarSemaforos() {
+  if (!canvas) return;
+  semaforosNorm=semaforos.map(s=>({roi:s.aNormalizados(canvas.width,canvas.height),provisional:s.provisional}));
+  try { localStorage.setItem(LS_SEM,JSON.stringify(semaforosNorm)); } catch {}
+}
+function guardarConfig() {
+  try { localStorage.setItem(LS_CFG,JSON.stringify({semaforosAuto,umbralQuieto})); } catch {}
+}
+function rehidratarSemaforos(w,h) {
+  semaforos=semaforosNorm.map((n,i)=>{
+    const [a,b,c,d]=n.roi;
+    return new Semaforo(i+1,[a*w,b*h,c*w,d*h],n.provisional);
+  });
+  _semaforoVisto.clear();
+}
+function cargarPersistencia() {
+  try { const j=JSON.parse(localStorage.getItem(LS_CAL)); if (j) calibracion.deJSON(j); } catch {}
+  try { const j=JSON.parse(localStorage.getItem(LS_SEM)); if (Array.isArray(j)) semaforosNorm=j; } catch {}
+  try {
+    const j=JSON.parse(localStorage.getItem(LS_CFG));
+    if (j) { semaforosAuto=j.semaforosAuto!==false; umbralQuieto=j.umbralQuieto||3; }
+  } catch {}
+}
+
+/* ── Panel de velocidad y atascos ──────────────────────────────────────── */
+
+function updateAnaliticaUI() {
+  const ahora=performance.now();
+  const flujo=analitica.flujoPorMinuto();
+  const ult=flujo[flujo.length-1];
+  $('vel-flujo').textContent=ult?ult.cruces:0;
+  $('vel-quietos').textContent=analitica.enQuieto(ahora);
+  $('vel-cola').textContent=analitica.enCola(ahora);
+  $('vel-registro').textContent=
+    analitica.objetos.size+' objetos · '+analitica.puntosRegistrados()+' puntos registrados';
+  const stats=analitica.estadisticasPorClase(ahora);
+  const tbody=$('vel-tbody');
+  if (tbody) {
+    tbody.innerHTML='';
+    CATEGORIES.forEach(cat=>{
+      const s=stats[cat];
+      const tr=document.createElement('tr');
+      tr.innerHTML=`
+        <td><i style="background:${classes.find(c=>c.key===cat).color}"></i>${CAT_LABELS[cat]}</td>
+        <td>${s&&s.media!=null?s.media.toFixed(1):'—'}</td>
+        <td>${s&&s.p85!=null?s.p85.toFixed(0):'—'}</td>
+        <td>${s?s.quietoMedio.toFixed(0)+' s':'—'}</td>`;
+      tbody.appendChild(tr);
+    });
+  }
+  $('cal-note').textContent=calibracion.activa
+    ? `Calibrado ${calibracion.ancho}×${calibracion.fondo} m · ${calibracion.errorPx.toFixed(1)} px`
+    : 'Sin calibrar';
+  updateSemaforosUI(ahora);
+}
+
+/* ══════════════════════════════════════════════════════════════════════════════
    Registro de cruces y exportación CSV
    ══════════════════════════════════════════════════════════════════════════════ */
 
@@ -592,8 +867,10 @@ function logCross(categoria, direction, trackId, hit, origin) {
   const now    = new Date();
   const counts = counter.getCounts();
   const cat    = counts[categoria] || { in: 0, out: 0, total: 0 };
+  const o      = analitica.objetos.get(trackId);
+  const vel    = o?.vEma != null ? +o.vEma.toFixed(1) : '';
 
-  state.crossLog.push({
+  const fila = {
     trackId, gate:hit.gate, origin:origin?.gate ?? '',
     seconds:origin ? ((hit.time-origin.time)/1000).toFixed(2) : '',
     fecha:       localDate(now),
@@ -607,7 +884,14 @@ function logCross(categoria, direction, trackId, hit, origin) {
     latitude:    state.location.lat ?? '',
     longitude:   state.location.lng ?? '',
     sesion_id:   state.sessionId,
-  });
+    velocidad:   vel,
+    mundoX:      o?.mundo ? +o.mundo[0].toFixed(2) : '',
+    mundoY:      o?.mundo ? +o.mundo[1].toFixed(2) : '',
+    estado:      o?.vEma != null ? (o.vEma < umbralQuieto ? 'quieto' : 'moviendo') : '',
+    semaforo:    semaforos.length ? [...new Set(semaforos.map(s=>s.estadoEn(hit.time)))].join('+') : '',
+  };
+  state.crossLog.push(fila);
+  analitica.registrarCruce(fila.fecha+'T'+fila.hora.slice(0,5), vel===''?null:vel);
   updateUI();
 }
 
@@ -622,16 +906,8 @@ function exportCSV() {
   const now    = new Date();
   const ts     = now.toISOString().slice(0, 19).replace(/[:-]/g, '');
 
-  // ── Registros individuales (un row por cada cruce) ──
-  let csv = 'fecha,hora,tipo,direccion,total_tipo,total_entrada,total_salida,ubicacion,latitude,longitude,sesion_id,id_objeto,acceso,origen,duracion_s\n';
-
-  for (const row of state.crossLog) {
-    csv += [
-      row.fecha, row.hora, row.tipo, row.direccion,
-      row.total_tipo, row.total_dir0, row.total_dir1,
-      row.ubicacion, row.latitude, row.longitude, row.sesion_id,row.trackId,row.gate,row.origin,row.seconds,
-    ].map(csvCell).join(',') + '\n';
-  }
+  // ── Registros individuales (un row por cada cruce, con física) ──
+  let csv = csvEventos(state.crossLog) + '\n';
 
   // ── Resumen por categoría al final ──
   csv += '\n';
@@ -664,19 +940,38 @@ function exportCSV() {
     state.sessionId,
   ].map(csvCell).join(',') + '\n';
 
-  download(csv,'conteo_'+ts);
+  download(csv,'conteo_'+ts+'.csv');
 }
 
-function download(csv,name) {
-  const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
-  const url  = URL.createObjectURL(blob);
-  const a    = document.createElement('a');
-  a.href     = url;
-  a.download = name+'.csv';
-  a.click();
+function download(texto,nombre) {
+  const json=nombre.endsWith('.json');
+  const blob=new Blob(['\uFEFF'+texto],{type:json?'application/json;charset=utf-8;':'text/csv;charset=utf-8;'});
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement('a');
+  a.href=url; a.download=nombre; a.click();
   URL.revokeObjectURL(url);
 
-  showAlert('CSV exportado ✓', 'success');
+  showAlert((json?'JSON':'CSV')+' exportado ✓','success');
+}
+
+function exportRecorridos() {
+  if (!analitica.objetos.size) return showAlert('Todavía no hay objetos registrados.');
+  download(csvRecorridos(analitica.objetos,state.sessionId),'recorridos_'+state.sessionId+'.csv');
+}
+
+function exportJSON() {
+  if (!analitica.objetos.size && !state.crossLog.length) return showAlert('Todavía no hay datos que exportar.');
+  download(jsonSesion({
+    sesionId:state.sessionId,
+    fecha:new Date().toISOString(),
+    ubicacion:state.location,
+    calibracion:calibracion.activa?calibracion.aJSON():null,
+    config:{categorias:CATEGORIES,umbral:detector.threshold,umbralQuieto,semaforosAuto,mostrarTrazas:showTrails},
+    contadores:counter.getCounts(),
+    recorridos:counter.routes,
+    semáforos:semaforos,
+    analitica,
+  }),'sesion_'+state.sessionId+'.json');
 }
 
 
@@ -897,6 +1192,9 @@ function setupPanel() {
     $('confidence').value=Math.round(detector.threshold*100);
     $('confidence').oninput();
     $('trails').checked=showTrails;
+    $('semaforos-auto').checked=semaforosAuto;
+    $('umbral-quieto').value=umbralQuieto;
+    $('umbral-val').textContent=umbralQuieto+' km/h';
     const locked=state.running;
     for (const el of [...boxes,$('profile'),$('confidence')]) el.disabled=locked;
     $('config-note').textContent=locked?'Detén la sesión para cambiar las clases o el umbral.':
@@ -923,7 +1221,12 @@ function setupPanel() {
       clearStudy();
     }
     showTrails=$('trails').checked;
+    semaforosAuto=$('semaforos-auto').checked;
+    umbralQuieto=Number($('umbral-quieto').value)||3;
+    analitica.umbralQuieto=umbralQuieto;
+    guardarConfig();
   };
+  $('umbral-quieto').oninput=e=>$('umbral-val').textContent=e.target.value+' km/h';
   $('interval').onclick=()=>{
     if (!state.crossLog.length) return showAlert('Todavía no hay cruces registrados.');
     $('periods').showModal();
@@ -934,6 +1237,24 @@ function setupPanel() {
     const rows=groupCrossings(state.crossLog,minutes);
     const header='fecha,hora_inicio,minutos,acceso,clase,entradas,salidas,sesion_id';
     download([header,...rows.map(row=>row.map(csvCell).join(','))].join('\n'),
-      'aforo_'+minutes+'min_'+state.sessionId);
+      'aforo_'+minutes+'min_'+state.sessionId+'.csv');
   };
+
+  /* ── Ayuda, calibración, semáforos y registros ──────────────────────── */
+  $('btn-ayuda').onclick=()=>$('ayuda').showModal();
+  $('close-ayuda').onclick=()=>$('ayuda').close();
+  $('btn-recorridos').onclick=exportRecorridos;
+  $('btn-json').onclick=exportJSON;
+  $('btn-quitar-cal').onclick=quitarCalibracion;
+  $('calib-preset').onchange=e=>{
+    const [a,f]=e.target.value.split(',');
+    if (a) { $('calib-ancho').value=a; $('calib-fondo').value=f; }
+  };
+  $('calibrar').querySelector('form').onsubmit=e=>{
+    if (e.submitter?.value!=='save') return;
+    e.preventDefault();
+    aplicarCalibracion();
+    if (calibracion.activa) $('calibrar').close();
+  };
+  setInterval(()=>{ if (state.running) updateAnaliticaUI(); },1000);
 }

@@ -14,6 +14,7 @@ const IOU_THRESHOLD    = 0.5;
 const ORT_VERSION      = '1.22.0';
 
 // Clases COCO para movilidad y observación de espacios públicos.
+// `aux: true` = se detecta y dibuja (semáforos) pero no suma aforo.
 const COCO_CLASSES = {
   0:{key:'persons',label:'Personas',color:'#40d9ed'},
   1:{key:'bicycles',label:'Bicicletas',color:'#54d5a5'},
@@ -24,6 +25,7 @@ const COCO_CLASSES = {
   4:{key:'planes',label:'Aviones',color:'#83cedc'},
   6:{key:'trains',label:'Trenes',color:'#9ac862'},
   8:{key:'boats',label:'Barcos',color:'#68bcff'},
+  9:{key:'semaforos',label:'Semáforos',color:'#ff5d5d',aux:true},
   16:{key:'dogs',label:'Perros',color:'#e4b785'},
   17:{key:'horses',label:'Caballos',color:'#ff9f91'},
   36:{key:'skateboards',label:'Monopatines',color:'#e598d5'},

@@ -57,11 +57,31 @@ La cámara fija y el encuadre constante son importantes. Las pausas cortan los r
 | Autobuses  | 🚌    |
 | Camiones   | 🚛    |
 
+El detector cubre 14 clases COCO (personas, bicicletas, coches, motos, buses, camiones, aviones, trenes, barcos, semáforos, perros, caballos y monopatines); los perfiles de aforo eligen cuáles suman.
+
+---
+
+## Velocidades, semáforos y atascos
+
+Todo opcional, encima del conteo. La guía completa vive en la app (botón **?**).
+
+**Calibración (km/h y metros).** Pulsa **Calibrar** y toca cuatro puntos del suelo en orden (esquina inferior izquierda → inferior derecha → superior derecha → superior izquierda, todos sobre el asfalto). Introduce las medidas reales del rectángulo (hay presets: carril, calzada, tramo de calle). Una **rejilla verde** se proyecta sobre el suelo para verificar el encaje: si no cuadra, repite con un rectángulo mayor. Con la calibración activa, cada objeto mide su velocidad con una línea base de 0,35–1,2 s (sin acumular jitter: un objeto parado da 0), y el registro guarda la posición de todos los objetos en metros.
+
+**Semáforos.** Pulsa **+ Semáforo** y toca dos esquinas de la luz: la app lee su color cada 300 ms con suavizado de dos muestras (rojo / ámbar / verde). La detección automática también los propone cuando YOLO ve un semáforo (clase 9). Cada cruce del CSV lleva el estado del semáforo en ese instante: los cruces en rojo son los que saltaron.
+
+**Atascos.** El panel **Velocidad y atascos** muestra en vivo: flujo por minuto, vehículos quietos ahora, vehículos **en cola** (parados más de 5 s), y por clase: velocidad media, **P85** y tiempo quieto medio. El umbral de «quieto» se ajusta en Ajustes (1–10 km/h).
+
+**Registro.** Con cámara fija, cada objeto guarda su historial: posición en metros, velocidad y estado, podado a 800 puntos por objeto. Exportaciones: **CSV** (cada cruce con velocidad, posición, estado y semáforo), **CSV por intervalos** (aforo agrupado), **CSV recorridos** (la serie completa de posiciones) y **JSON sesión** (config, contadores, semáforos, analítica y recorridos).
+
+**Límites.** La velocidad exige calibración y cámara fija; sin ella se muestra la velocidad aparente en píxeles/s. El semáforo necesita la luz visible y sin saturación. La rejilla proyectada es la forma más rápida de detectar una calibración mala.
+
+Pruebas con `node --test tests/*.cjs`: `traffic.cjs` (tracking, aforo, recorridos) y `fisica.cjs` (homografía, calibración, velocidad, quietos, semáforos, CSV y JSON).
+
 ---
 
 ## Rendimiento
 
-Los fps mostrados miden la frecuencia de análisis. Verifica una muestra manual por ramal, clase y sentido, especialmente con vista cenital, poca luz, objetos pequeños o tráfico rápido. Compara los recorridos completos con los observados antes de usar los resultados para dimensionar infraestructura. El sistema no estima velocidades ni distancias físicas.
+Los fps mostrados miden la frecuencia de análisis. Verifica una muestra manual por ramal, clase y sentido, especialmente con vista cenital, poca luz, objetos pequeños o tráfico rápido. Compara los recorridos completos con los observados antes de usar los resultados para dimensionar infraestructura. Sin calibración el sistema solo cuenta; con calibración estima velocidades y distancias físicas (ver la sección anterior).
 
 Pruebas de seguimiento y aforo con Node.js 20 o superior mediante `node --test tests/traffic.cjs`.
 
@@ -113,6 +133,10 @@ YoloConteo/
 │   ├── detector.js         #   YOLO26n y YOLOv8n, inferencia ONNX (WebGPU/WASM)
 │   ├── tracker.js          #   Tracking por posición prevista
 │   ├── counter.js          #   Conteo bidireccional por cruce de línea
+│   ├── calibracion.js      #   Homografía imagen→suelo (DLT) y metros
+│   ├── semaforo.js         #   Lectura de color de un ROI (rojo/ámbar/verde)
+│   ├── analitica.js        #   Velocidades, quietos, colas y flujo
+│   ├── registro.js         #   CSV de eventos, recorridos y JSON de sesión
 │   ├── app.js              #   Orquestación: cámara, UI, GPS, mapa, CSV
 │   ├── station.css          #   Estilos
 │   ├── yolov8n.onnx        #   Modelo YOLOv8n (~12 MB)

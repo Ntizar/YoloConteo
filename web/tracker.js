@@ -53,7 +53,7 @@ class Tracker {
       }
       t.det = d;
       t.time = now;
-      t.path.push(d.center);
+      t.path.push([d.center[0], d.center[1], now]);
       if (t.path.length > 90) t.path.shift();
       return {...d,trackId:t.id,track:t};
     });

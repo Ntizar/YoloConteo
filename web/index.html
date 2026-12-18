@@ -10,6 +10,10 @@
 <script defer src="detector.js"></script>
 <script defer src="tracker.js"></script>
 <script defer src="counter.js"></script>
+<script defer src="calibracion.js"></script>
+<script defer src="semaforo.js"></script>
+<script defer src="analitica.js"></script>
+<script defer src="registro.js"></script>
 <script defer src="app.js"></script>
 <script async src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.22.0/dist/ort.all.min.js" crossorigin="anonymous" id="runtime"></script>
 <script async src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin="anonymous" id="leaflet"></script>
@@ -19,6 +23,7 @@
 <h1><svg viewBox="0 0 32 32" width="30" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M3 11V3h8m10 0h8v8m0 10v8h-8m-10 0H3v-8M9 10l7 7 7-7m-7 7v7"/></svg>Yolo<span>Conteo</span></h1>
 <span class="subtitle">Estación de aforo</span>
 <button id="place"><svg width="16" viewBox="0 0 24 24"><path d="M20 10q0 5-8 12Q4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg><span id="location-display">Ubicación</span></button>
+<button id="btn-ayuda" aria-label="Cómo se usa" title="Cómo se usa">?</button>
 <button id="btn-theme" aria-label="Cambiar tema"><svg width="18" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path fill="currentColor" d="M12 3a9 9 0 0 1 0 18Z"/></svg></button>
 </div></header>
 <main class="wrap">
@@ -42,7 +47,7 @@
 </div>
 <div class="bar strip"><span id="loading-overlay"><span id="loading-text">Preparando detector…</span></span><span id="model"></span><span id="live"></span><span id="fps-badge">— fps</span></div>
 <div class="pad">
-<div class="bar tools"><button id="add" disabled>+ Acceso</button><button id="flip" disabled>Invertir último</button><button id="undo" disabled>Deshacer</button></div>
+<div class="bar tools"><button id="add" disabled>+ Acceso</button><button id="btn-calibrar" disabled>Calibrar</button><button id="btn-semaforo" disabled>+ Semáforo</button><button id="flip" disabled>Invertir último</button><button id="undo" disabled>Deshacer</button></div>
 <label id="simple">Línea vertical<input id="line-slider" type="range" min="2" max="98" value="50"><output id="line-val">50%</output></label>
 <p id="guide" aria-live="polite">Inicia la cámara fija. Para una rotonda, dibuja un acceso por ramal con las flechas hacia el centro.</p>
 </div></div></section>
@@ -51,7 +56,18 @@
 <div class="bar heading"><h2>Resultados</h2><button id="btn-reset">Reiniciar</button></div>
 <div class="stats"><div>Cruces<b id="global-total">0</b></div><div>Entradas<b id="global-in">0</b></div><div>Salidas<b id="global-out">0</b></div></div>
 <table><thead><tr><th>Clase</th><th>Entran</th><th>Salen</th><th>Total</th></tr></thead><tbody id="summary-tbody"></tbody></table>
-<div class="bar pad export"><button id="btn-export">Exportar CSV</button><button id="interval">CSV por intervalos</button></div>
+<div class="bar pad export"><button id="btn-export">Exportar CSV</button><button id="interval">CSV por intervalos</button><button id="btn-recorridos">CSV recorridos</button><button id="btn-json">JSON sesión</button></div>
+</section>
+<section>
+<div class="bar heading"><h2>Velocidad y atascos</h2><span id="cal-note">Sin calibrar</span></div>
+<div class="stats"><div>Flujo/min<b id="vel-flujo">0</b></div><div>Quietos<b id="vel-quietos">0</b></div><div>En cola<b id="vel-cola">0</b></div></div>
+<table><thead><tr><th>Clase</th><th>Media</th><th>P85</th><th>Quieto</th></tr></thead><tbody id="vel-tbody"></tbody></table>
+<div class="pad"><p id="vel-registro">0 objetos · 0 puntos registrados</p><p>La velocidad necesita calibración (<b>Calibrar</b> en la barra de herramientas). «Quieto» = por debajo del umbral de Ajustes. «En cola» = varios quietos más de 5 s.</p></div>
+</section>
+<section id="semaforos-section" hidden>
+<div class="bar heading"><h2>Semáforos</h2><span id="semaforos-count"></span></div>
+<div class="pad"><div id="semaforos-list"></div>
+<p>Cada cruce del CSV lleva el estado del semáforo en ese instante: los cruces en rojo son los que saltaron.</p></div>
 </section>
 <section>
 <div class="bar heading"><h2>Origen y destino</h2><span id="trips">0 viajes</span></div>
@@ -69,6 +85,11 @@
 <label>Confianza mínima <output id="pct">25 %</output><input type="range" min="15" max="85" step="5" value="25" id="confidence"></label>
 <p>Sube el umbral para descartar detecciones dudosas. Puede perder objetos pequeños.</p>
 <label><input id="trails" type="checkbox" checked> Mostrar trayectorias</label>
+<fieldset><legend>Análisis</legend>
+<label><input id="semaforos-auto" type="checkbox" checked> Detección automática de semáforos</label>
+<label>Umbral de quieto <output id="umbral-val">3 km/h</output><input type="range" min="1" max="10" step="1" value="3" id="umbral-quieto"></label>
+<p>Por debajo del umbral, un objeto cuenta como quieto (necesita calibración). La detección automática propone semáforos al detectarlos; puedes marcarlos a mano con «+ Semáforo».</p>
+</fieldset>
 <p id="config-note"></p><button value="save" class="primary">Aplicar</button>
 </div></form></dialog>
 <dialog id="location"><div class="bar heading"><h2>Punto de aforo</h2><button id="close-location">Cerrar</button></div>
@@ -78,5 +99,41 @@
 <div id="location-map"></div></div></dialog>
 <dialog id="periods"><form method="dialog"><div class="bar heading"><h2>Exportar por intervalos</h2><button value="cancel" aria-label="Cerrar">×</button></div>
 <div class="pad"><label>Duración<select id="minutes"><option>5</option><option selected>15</option><option>30</option><option>60</option></select> minutos</label><p>Solo incluye intervalos con cruces, agrupados por hora local, acceso, clase y sentido.</p><button class="primary" value="save">Descargar CSV</button></div></form></dialog>
+<dialog id="calibrar"><form method="dialog">
+<div class="bar heading"><h2>Calibrar el suelo</h2><button value="cancel" aria-label="Cerrar">×</button></div>
+<div class="pad">
+<p>4 puntos del suelo tocados ✓. Introduce las medidas reales del rectángulo que marcaste.</p>
+<label>Referencia<select id="calib-preset">
+<option value="">Medida propia</option>
+<option value="3.25,8">Carril de aparcamiento (3,25 × 8 m)</option>
+<option value="6.5,12">Calzada de 2 carriles (6,5 × 12 m)</option>
+<option value="12,20">Tramo de calle (12 × 20 m)</option>
+<option value="20,30">Plaza / explanada (20 × 30 m)</option>
+</select></label>
+<label>Ancho (m)<input type="text" id="calib-ancho" inputmode="decimal" value="12"></label>
+<label>Fondo (m)<input type="text" id="calib-fondo" inputmode="decimal" value="20"></label>
+<p>Orden de los puntos: esquina inferior izquierda → inferior derecha → superior derecha → superior izquierda, todos sobre el suelo. El ancho es el lado de la calzada; el fondo, la profundidad hacia el fondo de la imagen.</p>
+<p id="calib-error" class="text-orange"></p>
+<div class="bar"><button class="primary" value="save">Calibrar</button><button id="btn-quitar-cal" type="button">Quitar calibración</button></div>
+</div></form></dialog>
+<dialog id="ayuda"><div class="bar heading"><h2>Cómo se usa</h2><button id="close-ayuda" aria-label="Cerrar">×</button></div>
+<div class="pad">
+<h3>1 · Preparar la estación</h3>
+<p>Fija la cámara: trípode, alféizar o sujeción. El encuadre no debe moverse durante la sesión. Mantén la pestaña visible (si el móvil se bloquea, el conteo se pausa solo). Elige la cámara y <b>Iniciar</b>.</p>
+<h3>2 · Configurar el aforo</h3>
+<p><b>Configurar aforo</b>: perfil (Movilidad general, Carretera, Acera…) o clases sueltas, y confianza mínima. Sube la confianza si hay falsos positivos; bájala si pierdes objetos pequeños.</p>
+<h3>3 · Dibujar los accesos</h3>
+<p><b>+ Acceso</b>: dos toques definen una línea vertical; la flecha marca la <b>entrada</b> y la cola, la <b>salida</b>. Un acceso por ramal; en una rotonda, todos apuntando hacia el centro. Con un acceso solo se cuenta el paso; con dos, los recorridos entrada→salida.</p>
+<h3>4 · Calibrar (velocidades y distancias)</h3>
+<p><b>Calibrar</b>: toca 4 puntos del suelo en orden (izq-inf → der-inf → der-sup → izq-sup) y metel sus medidas reales. La <b>rejilla verde</b> proyectada debe encajar con el asfalto: si no encaja, repite con un rectángulo mayor. Con la calibración activa: km/h por vehículo, media y P85 por clase, y posición de todo objeto en metros en el registro.</p>
+<h3>5 · Semáforos (opcional)</h3>
+<p><b>+ Semáforo</b>: dos toques sobre la luz y la app lee su color (rojo/ámbar/verde) cada 300 ms. También los propone la detección automática. Cada cruce del CSV lleva el estado en ese instante: los cruces en rojo son los que saltaron.</p>
+<h3>6 · Leer el atasco</h3>
+<p>En <b>Velocidad y atascos</b>: flujo por minuto, quietos ahora, vehículos <b>en cola</b> (parados más de 5 s), y por clase: velocidad media, P85 y tiempo quieto medio. Un tramo con mucho flujo y velocidades bajas es un atasco; el registro guarda cuanto pasó.</p>
+<h3>7 · Exportar</h3>
+<p><b>CSV</b>: cada cruce con velocidad, posición en metros, estado y semáforo. <b>CSV por intervalos</b>: aforo agrupado. <b>CSV recorridos</b>: la serie de posiciones de cada objeto. <b>JSON sesión</b>: todo (config, contadores, semáforos, recorridos) para análisis fino.</p>
+<h3>Consejos</h3>
+<p>· La calibración y los semáforos se guardan en el dispositivo: sobreviven a recargas. · Editar accesos o clases borra el aforo; calibrar o marcar semáforos no. · Con poca luz sube la confianza. · El registro admite sesiones largas: los puntos por objeto se podan a 800.</p>
+</div></dialog>
 <div id="alert-container" role="status"></div>
 </body></html>
