@@ -2,17 +2,24 @@
    YoloConteo — api/vision.js (función Vercel)
 
    POST { imagen: "data:image/jpeg;base64,…" }
-   → llama a un modelo de visión (nesi3-A3B en nesilabs, o qwen4-35b-a3b en
-   nan.builders como respaldo) y devuelve la escena interpretada:
+   → llama a un modelo de visión y devuelve la escena interpretada:
 
      { ok: true, datos: { suelo, accesos, semaforos }, modelo, uso }
 
    Claves (Vercel → Settings → Environment Variables):
      NAN_API_KEY   (preferida) → api.nan.builders · qwen4-35b-a3b · ILIMITADA (~13 s)
      NESI_API_KEY  (respaldo)  → api.nesilabs.com  · nesi3-A3B    (~8 s, gasta créditos)
-   User-Agent de navegador: la API devuelve 403/401 sin él.
+
+   Por qué curl y no fetch: api.nan.builders y api.nesilabs filtran por huella
+   TLS (JA3). Con la misma key, fetch/https.request de node reciben 401 y curl
+   200 (sondeado desde este runtime: probe 95e198c). User-Agent de navegador
+   obligatorio. Un reintento por si la ventana del WAF pilla una 401 puntual.
    ══════════════════════════════════════════════════════════════════════════════ */
 
+const { execFile } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const { interpretarEscena } = require('../web/vision.js');
 
 const PROMPT = `Cámara fija de aforo vial (teléfono o ventana con trípode, mirando una calle o un cruce). Analiza el frame y devuelve SOLO JSON, sin markdown ni comentarios:
@@ -26,6 +33,48 @@ Reglas:
 - accesos: líneas verticales (p1 arriba, p2 abajo) por donde el tráfico cruza y puede contarse, una por sentido o ramal. Colócalas donde se vea claramente el paso y repártelas. Entre 1 y 3.
 - semaforos: caja de cada semáforo visible (incluye la carcasa).
 - Lo que no se vea, va vacío ([]) o null.`;
+
+/* ── Llamadas al modelo ─────────────────────────────────────────────────── */
+
+async function llamarCurl(url, key, body) {
+  const tmp = path.join(os.tmpdir(), 'yc-' + process.pid + '-' + Date.now() + '.json');
+  fs.writeFileSync(tmp, JSON.stringify(body));
+  try {
+    const so = await new Promise(res => execFile('curl', [
+      '-s', '--max-time', '55', '-w', '\n%{http_code}',
+      '-H', 'Content-Type: application/json',
+      '-H', 'Authorization: Bearer ' + key,
+      '-A', 'Mozilla/5.0 (X11; Linux x86_64) YoloConteo/2.0',
+      '--data-binary', '@' + tmp, url,
+    ], { maxBuffer: 4 * 1024 * 1024 }, (e, stdout) => res(e ? null : stdout)));
+    if (so == null) return null;
+    const i = so.lastIndexOf('\n');
+    return { status: +so.slice(i + 1) || 0, data: JSON.parse(so.slice(0, i)) };
+  } catch {
+    return null;
+  } finally {
+    try { fs.unlinkSync(tmp); } catch {}
+  }
+}
+
+async function llamarFetch(url, key, body) {
+  try {
+    const r = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': '***' + key,
+        'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) YoloConteo/2.0',
+      },
+      body: JSON.stringify(body),
+    });
+    return { status: r.status, data: await r.json().catch(() => null) };
+  } catch {
+    return { status: 0, data: null };
+  }
+}
+
+/* ── Handler ────────────────────────────────────────────────────────────── */
 
 module.exports = async (req, res) => {
   if (req.method !== 'POST')
@@ -42,6 +91,8 @@ module.exports = async (req, res) => {
   if (!key)
     return res.status(501).json({ ok: false, error: 'falta la clave: añade NAN_API_KEY (preferida, ilimitada) o NESI_API_KEY en Vercel → Settings → Environment Variables' });
 
+  const url = usaNan ? 'https://api.nan.builders/v1/chat/completions'
+                     : 'https://api.nesilabs.com/v1/chat/completions';
   const body = {
     model: usaNan ? 'qwen4-35b-a3b' : 'nesi3-A3B',
     messages: [{ role: 'user', content: [
@@ -53,34 +104,17 @@ module.exports = async (req, res) => {
   };
   if (!usaNan) body.reasoning_effort = 'low';
 
-  // Un reintento: api.nan.builders da 401/403 intermitentes según ventana del WAF.
-  let r = null, d = null;
+  // Curl primero (huella); fetch de respaldo. Un reintento si la primera sale mal.
+  let r = null;
   for (let intento = 0; intento < 2; intento++) {
-    try {
-      const resp = await fetch(
-        usaNan ? 'https://api.nan.builders/v1/chat/completions'
-               : 'https://api.nesilabs.com/v1/chat/completions',
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': '***' + key,
-            'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) YoloConteo/2.0',
-          },
-          body: JSON.stringify(body),
-        });
-      d = await resp.json().catch(() => null);
-      if (resp.ok && d) { r = resp; break; }
-      r = resp;
-      if (intento === 0 && resp.status !== 400) await new Promise(x => setTimeout(x, 1500));
-    } catch (e) {
-      r = { ok: false, status: 0, _err: e };
-      if (intento === 0) await new Promise(x => setTimeout(x, 1500));
-    }
+    if (intento) await new Promise(x => setTimeout(x, 1500));
+    r = (await llamarCurl(url, key, body)) || (await llamarFetch(url, key, body));
+    if (r && r.status === 200 && r.data) break;
   }
-  if (!r || !r.ok || !d)
-    return res.status(502).json({ ok: false, error: 'el modelo respondió HTTP ' + (r && (r.status || 0)) + (r && r._err ? ' (' + r._err.message + ')' : '') });
+  if (!r || r.status !== 200 || !r.data)
+    return res.status(502).json({ ok: false, error: 'el modelo respondió HTTP ' + (r ? r.status : 0) });
 
+  const d = r.data;
   const texto = (d.choices && d.choices[0] && d.choices[0].message && d.choices[0].message.content) || '';
   const interp = interpretarEscena(texto);
   if (!interp.ok)
