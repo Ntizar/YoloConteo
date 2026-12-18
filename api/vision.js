@@ -99,10 +99,11 @@ module.exports = async (req, res) => {
       { type: 'text', text: PROMPT },
       { type: 'image_url', image_url: { url: imagen } },
     ] }],
-    max_tokens: 1500,
+    max_tokens: 4000,
     temperature: 0.1,
   };
-  if (!usaNan) body.reasoning_effort = 'low';
+  // qwen4-35b-a3b y nesi3-A3B razonan: sin el flag gastan todo en reasoning y devuelven content vacío.
+  body.reasoning_effort = 'low';
 
   // Curl primero (huella); fetch de respaldo. Un reintento si la primera sale mal.
   let r = null;
