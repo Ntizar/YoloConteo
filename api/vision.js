@@ -8,8 +8,8 @@
      { ok: true, datos: { suelo, accesos, semaforos }, modelo, uso }
 
    Claves (Vercel → Settings → Environment Variables):
-     NESI_API_KEY  (preferida)  → api.nesilabs.com · nesi3-A3B · reasoning_effort low
-     NAN_API_KEY   (respaldo)   → api.nan.builders · qwen4-35b-a3b
+     NAN_API_KEY   (preferida) → api.nan.builders · qwen4-35b-a3b · ILIMITADA (~13 s)
+     NESI_API_KEY  (respaldo)  → api.nesilabs.com  · nesi3-A3B    (~8 s, gasta créditos)
    User-Agent de navegador: la API devuelve 403/401 sin él.
    ══════════════════════════════════════════════════════════════════════════════ */
 
@@ -37,13 +37,13 @@ module.exports = async (req, res) => {
   if (imagen.length > 2_600_000)
     return res.status(413).json({ ok: false, error: 'imagen demasiado grande (máx ~1,9 MB)' });
 
-  const usaNesi = !!process.env.NESI_API_KEY;
-  const key = process.env.NESI_API_KEY || process.env.NAN_API_KEY;
+  const usaNan = !!process.env.NAN_API_KEY;
+  const key = process.env.NAN_API_KEY || process.env.NESI_API_KEY;
   if (!key)
-    return res.status(501).json({ ok: false, error: 'falta la clave: añade NESI_API_KEY (o NAN_API_KEY) en Vercel → Settings → Environment Variables' });
+    return res.status(501).json({ ok: false, error: 'falta la clave: añade NAN_API_KEY (preferida, ilimitada) o NESI_API_KEY en Vercel → Settings → Environment Variables' });
 
   const body = {
-    model: usaNesi ? 'nesi3-A3B' : 'qwen4-35b-a3b',
+    model: usaNan ? 'qwen4-35b-a3b' : 'nesi3-A3B',
     messages: [{ role: 'user', content: [
       { type: 'text', text: PROMPT },
       { type: 'image_url', image_url: { url: imagen } },
@@ -51,37 +51,45 @@ module.exports = async (req, res) => {
     max_tokens: 1500,
     temperature: 0.1,
   };
-  if (usaNesi) body.reasoning_effort = 'low';
+  if (!usaNan) body.reasoning_effort = 'low';
 
-  try {
-    const r = await fetch(
-      usaNesi ? 'https://api.nesilabs.com/v1/chat/completions'
-              : 'https://api.nan.builders/v1/chat/completions',
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': '***' + key,
-          'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) YoloConteo/2.0',
-        },
-        body: JSON.stringify(body),
-      });
-    const d = await r.json().catch(() => null);
-    if (!r.ok || !d)
-      return res.status(502).json({ ok: false, error: 'el modelo respondió HTTP ' + r.status });
-
-    const texto = (d.choices && d.choices[0] && d.choices[0].message && d.choices[0].message.content) || '';
-    const interp = interpretarEscena(texto);
-    if (!interp.ok)
-      return res.status(502).json({ ok: false, error: 'respuesta no interpretable: ' + interp.error, crudo: texto.slice(0, 500) });
-
-    return res.status(200).json({
-      ok: true,
-      datos: interp.datos,
-      modelo: d.model,
-      uso: d.usage ? { tokens: d.usage.completion_tokens, coste: d.usage.cost ?? null } : null,
-    });
-  } catch (e) {
-    return res.status(502).json({ ok: false, error: 'fallo al llamar al modelo: ' + (e && e.message || e) });
+  // Un reintento: api.nan.builders da 401/403 intermitentes según ventana del WAF.
+  let r = null, d = null;
+  for (let intento = 0; intento < 2; intento++) {
+    try {
+      const resp = await fetch(
+        usaNan ? 'https://api.nan.builders/v1/chat/completions'
+               : 'https://api.nesilabs.com/v1/chat/completions',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': '***' + key,
+            'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) YoloConteo/2.0',
+          },
+          body: JSON.stringify(body),
+        });
+      d = await resp.json().catch(() => null);
+      if (resp.ok && d) { r = resp; break; }
+      r = resp;
+      if (intento === 0 && resp.status !== 400) await new Promise(x => setTimeout(x, 1500));
+    } catch (e) {
+      r = { ok: false, status: 0, _err: e };
+      if (intento === 0) await new Promise(x => setTimeout(x, 1500));
+    }
   }
+  if (!r || !r.ok || !d)
+    return res.status(502).json({ ok: false, error: 'el modelo respondió HTTP ' + (r && (r.status || 0)) + (r && r._err ? ' (' + r._err.message + ')' : '') });
+
+  const texto = (d.choices && d.choices[0] && d.choices[0].message && d.choices[0].message.content) || '';
+  const interp = interpretarEscena(texto);
+  if (!interp.ok)
+    return res.status(502).json({ ok: false, error: 'respuesta no interpretable: ' + interp.error, crudo: texto.slice(0, 500) });
+
+  return res.status(200).json({
+    ok: true,
+    datos: interp.datos,
+    modelo: d.model,
+    uso: d.usage ? { tokens: d.usage.completion_tokens, coste: d.usage.cost ?? null } : null,
+  });
 };
