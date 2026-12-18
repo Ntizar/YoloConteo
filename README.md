@@ -30,6 +30,14 @@ Lo que la hace especial:
 
 La web intenta cargar [YOLO26n](https://huggingface.co/onnx-community/yolo26n-ONNX) y utiliza YOLOv8n si el primero no se descarga o no se inicializa. El panel indica el modelo y el motor activos.
 
+## Configurar una estación
+
+En **Configurar aforo** selecciona movilidad general, carretera, acera y paseo o una selección propia. La configuración inicial mantiene las seis clases habituales. Además puedes activar trenes, barcos, aviones, perros, caballos y monopatines de tabla. Un monopatín de tabla no equivale a un patinete eléctrico. Las clases son detecciones independientes, por lo que un ciclista y su bicicleta pueden generar dos registros.
+
+Ajusta el umbral de confianza antes de iniciar. El cronómetro indica tiempo activo y excluye pausas y edición de accesos. La ilustración inicial es un ejemplo. El análisis empieza al abrir la cámara.
+
+**CSV por intervalos** agrupa los cruces por fecha y hora locales, acceso, clase y sentido en bloques de 5, 15, 30 o 60 minutos. Solo exporta bloques con observaciones. Un bloque parcial no representa una hora completa. El CSV general conserva los eventos individuales y los recorridos.
+
 ## Aforos en carretera, acera y rotonda
 
 1. Fija la cámara y pulsa **Iniciar**. Mantén la pestaña visible. Al ocultarla se pausa el conteo.
@@ -106,7 +114,7 @@ YoloConteo/
 │   ├── tracker.js          #   Tracking por posición prevista
 │   ├── counter.js          #   Conteo bidireccional por cruce de línea
 │   ├── app.js              #   Orquestación: cámara, UI, GPS, mapa, CSV
-│   ├── ntizar.css          #   Estilos
+│   ├── station.css          #   Estilos
 │   ├── yolov8n.onnx        #   Modelo YOLOv8n (~12 MB)
 │   └── serve.py            #   Servidor local de desarrollo
 ├── export_model.py         # Exporta yolov8n.pt → web/yolov8n.onnx

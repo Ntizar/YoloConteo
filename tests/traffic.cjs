@@ -49,3 +49,24 @@ test('acceso oblicuo y salida sin origen',()=>{
   assert.equal(c.getCounts().cars.out,1);
   assert.equal(c.routes.size,0);
 });
+
+test('agrupa por intervalo, clase, acceso y día local',()=>{
+  const group=vm.runInNewContext(fs.readFileSync('web/counter.js','utf8')+'\ngroupCrossings');
+  const row={fecha:'2026-12-18',hora:'09:14:59',gate:1,tipo:'dogs',sesion_id:1,direccion:0};
+  const result=group([row,{...row,direccion:1},{...row,hora:'09:15:00'},
+    {...row,gate:2},{...row,tipo:'persons'},{...row,fecha:'2026-12-19'}],15);
+  assert.equal(result.length,5);
+  assert.equal(result[0][1],'09:00');
+  assert.equal(result[1][1],'09:15');
+  assert.equal(result[0][5],1);
+  assert.equal(result[0][6],1);
+});
+
+test('una clase adicional participa en el aforo y se reinicia',()=>{
+  const t=new Tracker(), c=new Counter({categories:['skateboards']});
+  c.setFrameSize(100,100);
+  [40,60].forEach((x,i)=>c.process(t.update([box(x,50,'skateboards')],100*i)));
+  assert.equal(c.getCounts().skateboards.in,1);
+  c.reset();
+  assert.equal(c.getCounts().skateboards.total,0);
+});

@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 460">
+<defs>
+<pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse"><path d="M32 0H0V32" fill="none" stroke="#1b3040"/></pattern>
+<pattern id="hatch" width="9" height="9" patternUnits="userSpaceOnUse" patternTransform="rotate(35)"><path d="M0 0v9" stroke="#284151" stroke-width="2"/></pattern>
+<g id="arm">
+<path d="M109 -99Q132 -60 184 -60H520M109 99Q132 60 184 60H520" fill="none" stroke="#637889" stroke-width="3"/>
+<path d="M110 -95Q132 -58 184 -58H520V58H184Q132 58 110 95Z" fill="#192d3c"/>
+<path d="M170 0H510" stroke="#7993a6" stroke-dasharray="14 12"/>
+<path d="M146 0L191 -7H216V7H191Z" fill="#0b1824" stroke="#567085"/>
+<path d="M252 -49v98" stroke="#788a99" stroke-width="19" stroke-dasharray="5 6"/>
+<path d="M193 -59V59m0 0h-6m6 -118h-6m-2 59h-29m9 -7-9 7 9 7" fill="none" stroke="#50e1f4" stroke-width="3"/>
+</g>
+<g id="car"><rect x="-18" y="-9" width="36" height="18" rx="5" fill="currentColor"/><path d="M-11 -7H9L13 0 9 7H-11L-13 0Z" fill="#102537"/><rect x="-7" y="-7" width="13" height="14" fill="currentColor"/></g>
+</defs>
+<path fill="url(#grid)" d="M0 0H840V460H0Z"/>
+<g transform="translate(420 230)">
+<g stroke="#223b4c" stroke-width="2" fill="#0d1d2b">
+<path id="lot" d="M-480 -91H-186Q-91 -91 -91 -186V-320H-480Z"/>
+<use href="#lot" transform="scale(-1 1)"/><use href="#lot" transform="scale(1 -1)"/><use href="#lot" transform="scale(-1)"/>
+</g>
+<circle r="150" fill="#192d3c" stroke="#637889" stroke-width="3"/>
+<use href="#arm"/><use href="#arm" transform="rotate(90)"/><use href="#arm" transform="rotate(180)"/><use href="#arm" transform="rotate(270)"/>
+<circle r="111" fill="none" stroke="#718a9f" stroke-width="2" stroke-dasharray="13 11"/>
+<circle r="76" fill="#0c1a26" stroke="#728b9f" stroke-width="3"/><circle r="65" fill="url(#hatch)"/>
+<g fill="none" stroke-width="4" stroke-linecap="round">
+<path d="M-422 30H-195C-102 30 -110 130 0 130S102 30 195 30H430" stroke="#22d3ee"/>
+<path d="M27 245V180C27 122 95 114 95 0S-25 -65 -25 -181V-245" stroke="#fbbf24"/>
+</g>
+<use href="#car" color="#62e6fa" transform="translate(-306 30)"/>
+<use href="#car" color="#62e6fa" transform="translate(72 112) rotate(-32)"/>
+<use href="#car" color="#ffcc5e" transform="translate(95 -8) rotate(-90)"/>
+<use href="#car" color="#97adbb" transform="translate(304 -30) rotate(180)"/>
+<use href="#car" color="#97adbb" transform="translate(-124 -38) rotate(105)"/>
+<g font-family="monospace" font-size="21" fill="#92d7e6" text-anchor="middle">
+<text x="-195" y="-76">A1</text><text x="86" y="-186">A2</text><text x="195" y="-76">A3</text><text x="86" y="201">A4</text>
+</g></g></svg>

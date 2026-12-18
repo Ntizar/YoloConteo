@@ -1,10 +1,9 @@
 /**
- * detector.js — YOLOv8n inference via ONNX Runtime Web (WebGPU → WASM fallback)
+ * detector.js — YOLO26n y YOLOv8n via ONNX Runtime Web (WebGPU → WASM fallback)
  *
  * Ejecuta el modelo YOLOv8n.onnx directamente en el navegador del usuario,
  * aprovechando la GPU local vía WebGPU o, como fallback, WASM.
  *
- * Clases COCO detectadas: personas, bicicletas, coches, motos, autobuses, camiones
  */
 
 'use strict';
@@ -14,14 +13,20 @@ const CONF_THRESHOLD   = 0.25;
 const IOU_THRESHOLD    = 0.5;
 const ORT_VERSION      = '1.22.0';
 
-/** Mapa de clases COCO que nos interesan (6 de 80) */
+// Clases COCO para movilidad y observación de espacios públicos.
 const COCO_CLASSES = {
-  0: { key: 'persons',     label: 'Personas',   emoji: '👤', color: '#00ff00' },
-  1: { key: 'bicycles',    label: 'Bicicletas', emoji: '🚲', color: '#00a5ff' },
-  2: { key: 'cars',        label: 'Coches',     emoji: '🚗', color: '#00c8ff' },
-  3: { key: 'motorcycles', label: 'Motos',      emoji: '🏍️', color: '#ff6400' },
-  5: { key: 'buses',       label: 'Autobuses',  emoji: '🚌', color: '#ff0000' },
-  7: { key: 'trucks',      label: 'Camiones',   emoji: '🚛', color: '#008cff' },
+  0:{key:'persons',label:'Personas',color:'#40d9ed'},
+  1:{key:'bicycles',label:'Bicicletas',color:'#54d5a5'},
+  2:{key:'cars',label:'Coches',color:'#82adff'},
+  3:{key:'motorcycles',label:'Motos',color:'#ffa060'},
+  5:{key:'buses',label:'Autobuses',color:'#f9ce69'},
+  7:{key:'trucks',label:'Camiones',color:'#c4a0fa'},
+  4:{key:'planes',label:'Aviones',color:'#83cedc'},
+  6:{key:'trains',label:'Trenes',color:'#9ac862'},
+  8:{key:'boats',label:'Barcos',color:'#68bcff'},
+  16:{key:'dogs',label:'Perros',color:'#e4b785'},
+  17:{key:'horses',label:'Caballos',color:'#ff9f91'},
+  36:{key:'skateboards',label:'Monopatines',color:'#e598d5'},
 };
 
 const VALID_CLASS_IDS = new Set(Object.keys(COCO_CLASSES).map(Number));
@@ -30,6 +35,7 @@ const VALID_CLASS_IDS = new Set(Object.keys(COCO_CLASSES).map(Number));
 class Detector {
 
   constructor() {
+    this.threshold = CONF_THRESHOLD;
     this.session    = null;
     this.ready      = false;
     this.backend    = 'none';
@@ -131,7 +137,7 @@ class Detector {
       for (let j=1;j<80;j++) if (scores[j]>scores[id]) id=j;
       const info=COCO_CLASSES[id];
       const confidence=1/(1+Math.exp(-scores[id]));
-      if (!info || confidence<CONF_THRESHOLD) continue;
+      if (!info || confidence<this.threshold) continue;
       const scale=MODEL_INPUT_SIZE/this._lbScale;
       const b=boxes.data;
       const x=b[4*i]*scale-this._lbOffsetX/this._lbScale;
@@ -218,7 +224,7 @@ class Detector {
         }
       }
 
-      if (maxScore < CONF_THRESHOLD) continue;
+      if (maxScore < this.threshold) continue;
       if (!VALID_CLASS_IDS.has(maxClass)) continue;
 
       // Bbox en coords del modelo (640×640 letterbox)
@@ -242,7 +248,7 @@ class Detector {
         classId:    maxClass,
         categoria:  classInfo.key,
         label:      classInfo.label,
-        emoji:      classInfo.emoji,
+
         color:      classInfo.color,
       });
     }

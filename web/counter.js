@@ -1,7 +1,8 @@
 'use strict';
 
 class Counter {
-  constructor({onCross} = {}) {
+  constructor({onCross, categories=['persons','bicycles','cars','motorcycles','buses','trucks']} = {}) {
+    this.categories = categories;
     this.onCross = onCross;
     this.linePos = .5;
     this.gates = [];
@@ -60,7 +61,21 @@ class Counter {
 
   reset() {
     this.routes = new Map();
-    this.counts = Object.fromEntries(['persons','bicycles','cars','motorcycles','buses','trucks']
+    this.counts = Object.fromEntries(this.categories
       .map(k=>[k,{in:0,out:0}]));
   }
+}
+
+// Intervalos de reloj local, sin imputar ceros fuera de los periodos observados.
+function groupCrossings(log,minutes) {
+  const groups=new Map();
+  for (const event of log) {
+    const [hour,min]=event.hora.split(':');
+    const start=hour+':'+String(Math.floor(Number(min)/minutes)*minutes).padStart(2,'0');
+    const fields=[event.fecha,start,minutes,event.gate,event.tipo];
+    const key=JSON.stringify([...fields,event.sesion_id]);
+    if (!groups.has(key)) groups.set(key,[...fields,0,0,event.sesion_id]);
+    groups.get(key)[5+event.direccion]++;
+  }
+  return [...groups.values()];
 }

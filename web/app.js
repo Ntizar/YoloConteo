@@ -45,9 +45,15 @@ const hide = (el) => { if (el) el.style.display = 'none'; };
 document.addEventListener('DOMContentLoaded', async () => {
   applyStoredTheme();
   bindEvents();
+  detector = new Detector();
+  tracker = new Tracker();
+  counter = new Counter({onCross:logCross,categories:Object.keys(CAT_LABELS)});
+  setupPanel();
+  updateUI();
+  enumerateCameras();
+  if (typeof ort==='undefined' && document.readyState!=='complete')
+    await new Promise(resolve=>window.addEventListener('load',resolve,{once:true}));
   await initDetector();
-  await enumerateCameras();
-  initMap();
 });
 
 
@@ -57,9 +63,6 @@ async function initDetector() {
 
   show(overlay);
   try {
-    detector = new Detector();
-    tracker = new Tracker();
-    counter = new Counter({onCross:logCross});
     const progress = msg => { text.textContent = msg; };
     let name = 'YOLO26n';
     try {
@@ -88,7 +91,8 @@ async function initDetector() {
       name = 'YOLOv8n';
       await detector.init('yolov8n.onnx',progress);
     }
-    $('model').textContent = name + ' · ' + detector.backend.toUpperCase() + ' · Vídeo procesado en el dispositivo';
+    $('model').textContent = name + ' · ' + detector.backend.toUpperCase();
+    $('btn-start').disabled=false;
     state.backend = detector.backend;
     const badge = $('backend-badge');
     if (badge) badge.textContent = detector.backend.toUpperCase();
@@ -231,14 +235,14 @@ async function detectionLoop() {
       snapshot.getContext('2d').drawImage(video,0,0);
       const detections = await detector.detect(snapshot,canvas.width,canvas.height);
       if (token===epoch && state.running && !state.paused) {
-        const tracked=tracker.update(detections,now);
+        const tracked=tracker.update(detections.filter(d=>CATEGORIES.includes(d.categoria)),now);
         if (!editing) counter.process(tracked);
         ctx.drawImage(snapshot,0,0);
         drawAnnotations(ctx,tracked);
         state.fps=lastSample ? Math.round(1000/(now-lastSample)) : 0;
         lastSample=now;
         $('fps-badge').textContent=state.fps+' fps';
-        $('live').textContent=tracked.length+' visibles · '+state.crossLog.length+' cruces · '+state.fps+' fps';
+        $('live').textContent=tracked.length+' visibles';
       }
     } catch (error) {
       if (token===epoch) {
@@ -281,7 +285,7 @@ function drawAnnotations(ctx, tracked) {
     const color = det.color;
 
     ctx.beginPath();
-    for (const [x,y] of det.track.path) ctx.lineTo(x,y);
+    if (showTrails) for (const [x,y] of det.track.path) ctx.lineTo(x,y);
     ctx.strokeStyle=color;
     ctx.lineWidth=3;
     ctx.stroke();
@@ -326,45 +330,41 @@ function drawNoSignal() {
    Actualización de UI
    ══════════════════════════════════════════════════════════════════════════════ */
 
-const CATEGORIES = ['persons', 'bicycles', 'cars', 'motorcycles', 'buses', 'trucks'];
-
-const CAT_LABELS = {
-  persons:     '👤 Personas',
-  bicycles:    '🚲 Bicicletas',
-  cars:        '🚗 Coches',
-  motorcycles: '🏍️ Motos',
-  buses:       '🚌 Autobuses',
-  trucks:      '🚛 Camiones',
+const classes=Object.values(COCO_CLASSES);
+const CAT_LABELS=Object.fromEntries(classes.map(c=>[c.key,c.label]));
+const profiles={
+  base:['persons','bicycles','cars','motorcycles','buses','trucks'],
+  road:['cars','motorcycles','buses','trucks','bicycles'],
+  walk:['persons','bicycles','dogs','skateboards'],
+  all:Object.keys(CAT_LABELS)
 };
+let CATEGORIES=profiles.base, showTrails=true;
+let elapsed=0, started=null;
+function clock(active) {
+  const now=performance.now();
+  if (started!==null) elapsed+=now-started;
+  started=active?now:null;
+  renderClock();
+}
+function renderClock() {
+  const sec=Math.floor((elapsed+(started===null?0:performance.now()-started))/1000);
+  $('timer').textContent=[Math.floor(sec/3600),Math.floor(sec/60)%60,sec%60].map(n=>String(n).padStart(2,'0')).join(':');
+}
 
 function updateUI() {
   const counts = counter.getCounts();
 
   // FPS
   const fpsEl = $('fps-badge');
-  if (fpsEl) fpsEl.textContent = `${state.fps} fps`;
+  if (fpsEl) fpsEl.textContent = state.running ? `${state.fps} fps` : "— fps";
 
   // Contadores por categoría
   let totalIn = 0, totalOut = 0;
 
   CATEGORIES.forEach((cat) => {
     const c     = counts[cat] || { in: 0, out: 0, total: 0 };
-    const inEl  = $(`count-${cat}-in`);
-    const outEl = $(`count-${cat}-out`);
-    const totEl = $(`count-${cat}-total`);
-    const barEl = $(`bar-${cat}`);
-
-    if (inEl)  inEl.textContent  = c.in;
-    if (outEl) outEl.textContent = c.out;
-    if (totEl) totEl.textContent = c.total;
-
-    totalIn  += c.in;
-    totalOut += c.out;
-
-    if (barEl && !c.total) barEl.style.width='0';
-    if (barEl && c.total > 0) {
-      barEl.style.width = `${Math.round((c.in / c.total) * 100)}%`;
-    }
+    totalIn+=c.in;
+    totalOut+=c.out;
   });
 
   // Totales globales
@@ -377,6 +377,8 @@ function updateUI() {
 
   // Tabla resumen
   updateTable(counts);
+  const trips=[...counter.routes.values()].reduce((a,b)=>a+b,0);
+  $('trips').textContent=trips+(trips===1?' viaje':' viajes');
   $('routes').replaceChildren();
   if (!counter.routes.size) $('routes').textContent='Sin entradas enlazadas con una salida.';
   for (const [key,n] of counter.routes) {
@@ -394,6 +396,17 @@ function updateUI() {
 }
 
 function updateStatusUI(status) {
+  clock(status==='running' && !editing);
+  $('video-canvas').hidden=!state.running;
+  $('example').hidden=state.running;
+  $('add').disabled=!state.running;
+  $('flip').disabled=$('undo').disabled=!counter.gates.length;
+  if (!state.running) {
+    $('live').textContent='';
+    $('fps-badge').textContent='— fps';
+    $('simple').hidden=!!counter.gates.length;
+    $('guide').textContent='Inicia la cámara fija y comprueba los accesos antes de medir.';
+  }
   const btnStart = $('btn-start');
   const btnPause = $('btn-pause');
   const btnStop  = $('btn-stop');
@@ -405,19 +418,19 @@ function updateStatusUI(status) {
     btnStart.disabled = true;
     btnPause.disabled = false;
     btnStop.disabled  = false;
-    btnPause.textContent = '⏸ Pausar';
+    btnPause.textContent = 'Pausar';
     if (badge) { badge.textContent = 'Activo'; badge.className = 'badge badge-success no-dot'; }
   } else if (status === 'paused') {
     btnStart.disabled = true;
     btnPause.disabled = false;
     btnStop.disabled  = false;
-    btnPause.textContent = '▶ Reanudar';
+    btnPause.textContent = 'Reanudar';
     if (badge) { badge.textContent = 'Pausado'; badge.className = 'badge badge-warning no-dot'; }
   } else {
     btnStart.disabled = false;
     btnPause.disabled = true;
     btnStop.disabled  = true;
-    btnPause.textContent = '⏸ Pausar';
+    btnPause.textContent = 'Pausar';
     if (badge) { badge.textContent = 'Detenido'; badge.className = 'badge badge-glass no-dot'; }
   }
 }
@@ -430,7 +443,7 @@ function updateTable(counts) {
     const c  = counts[cat] || { in: 0, out: 0, total: 0 };
     const tr = document.createElement('tr');
     tr.innerHTML = `
-      <td>${CAT_LABELS[cat]}</td>
+      <td><i style="background:${classes.find(c=>c.key===cat).color}"></i>${CAT_LABELS[cat]}</td>
       <td class="text-blue">${c.in}</td>
       <td class="text-orange">${c.out}</td>
       <td><strong>${c.total}</strong></td>`;
@@ -494,6 +507,9 @@ function resetCounters() {
 }
 
 function clearStudy() {
+  elapsed=0;
+  started=null;
+  clock(state.running && !state.paused && !editing);
   epoch++;
   lastSample=0;
   $('live').textContent='';
@@ -522,6 +538,8 @@ function onLineSlider(value) {
 
 function configureGates() {
   function guide() {
+    clock(state.running && !state.paused && !editing);
+    $('flip').disabled=$('undo').disabled=!counter.gates.length || editing;
     $('simple').hidden=counter.gates.length>0 || editing;
     $('add').textContent=editing?'Cancelar':'+ Acceso';
     $('guide').textContent=editing ?
@@ -578,7 +596,7 @@ function logCross(categoria, direction, trackId, hit, origin) {
   state.crossLog.push({
     trackId, gate:hit.gate, origin:origin?.gate ?? '',
     seconds:origin ? ((hit.time-origin.time)/1000).toFixed(2) : '',
-    fecha:       now.toISOString().slice(0, 10),
+    fecha:       localDate(now),
     hora:        now.toTimeString().slice(0, 8),
     tipo:        categoria,
     direccion:   direction === 'in' ? 0 : 1,
@@ -625,7 +643,7 @@ function exportCSV() {
     totalIn  += c.in;
     totalOut += c.out;
     csv += [
-      now.toISOString().slice(0, 10),
+      localDate(now),
       now.toTimeString().slice(0, 8),
       cat, c.in, c.out, c.total,
       state.location.name,
@@ -637,7 +655,7 @@ function exportCSV() {
 
   // Fila total
   csv += [
-    now.toISOString().slice(0, 10),
+    localDate(now),
     now.toTimeString().slice(0, 8),
     'TOTAL', totalIn, totalOut, totalIn + totalOut,
     state.location.name,
@@ -646,12 +664,15 @@ function exportCSV() {
     state.sessionId,
   ].map(csvCell).join(',') + '\n';
 
-  // Descargar
+  download(csv,'conteo_'+ts);
+}
+
+function download(csv,name) {
   const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
   const url  = URL.createObjectURL(blob);
   const a    = document.createElement('a');
   a.href     = url;
-  a.download = `conteo_${ts}.csv`;
+  a.download = name+'.csv';
   a.click();
   URL.revokeObjectURL(url);
 
@@ -664,6 +685,7 @@ function exportCSV() {
    ══════════════════════════════════════════════════════════════════════════════ */
 
 function initMap() {
+  if (map) return map.invalidateSize();
   const mapEl = $('location-map');
   if (!mapEl || typeof L === 'undefined') return;
 
@@ -836,4 +858,82 @@ function bindEvents() {
   $('btn-theme')?.addEventListener('click', toggleTheme);
 
   $('line-slider')?.addEventListener('change', (e) => onLineSlider(e.target.value));
+}
+
+function localDate(date) {
+  return [date.getFullYear(),date.getMonth()+1,date.getDate()].map(n=>String(n).padStart(2,'0')).join('-');
+}
+
+function setupPanel() {
+  setInterval(renderClock,1000);
+  $('place').onclick=()=>{
+    $('location').showModal();
+    initMap();
+    if (!map) $('location-map').textContent='Mapa no disponible. Puedes guardar el nombre del lugar.';
+  };
+  $('leaflet').onload=()=>{if ($('location').open) initMap();};
+  $('close-location').onclick=()=>$('location').close();
+  $('line-slider').oninput=e=>$('line-val').textContent=e.target.value+'%';
+  const config=$('config');
+  for (const {key,label} of classes) {
+    const item=document.createElement('label');
+    const input=document.createElement('input');
+    input.type='checkbox';
+    input.value=key;
+    input.onchange=()=>$('profile').value='custom';
+    item.append(input,label);
+    $('classes').append(item);
+  }
+  const boxes=[...$('classes').querySelectorAll('input')];
+  const check=keys=>boxes.forEach(b=>b.checked=keys.includes(b.value));
+  $('profile').onchange=e=>{
+    if (profiles[e.target.value]) check(profiles[e.target.value]);
+  };
+  $('confidence').oninput=()=>$('pct').textContent=$('confidence').value+' %';
+  $('settings').onclick=()=>{
+    check(CATEGORIES);
+    $('profile').value=Object.keys(profiles).find(k=>profiles[k].length===CATEGORIES.length &&
+        profiles[k].every(c=>CATEGORIES.includes(c))) || 'custom';
+    $('confidence').value=Math.round(detector.threshold*100);
+    $('confidence').oninput();
+    $('trails').checked=showTrails;
+    const locked=state.running;
+    for (const el of [...boxes,$('profile'),$('confidence')]) el.disabled=locked;
+    $('config-note').textContent=locked?'Detén la sesión para cambiar las clases o el umbral.':
+      'Monopatines se refiere a tablas de skate. El modelo no distingue patinetes eléctricos.';
+    config.showModal();
+  };
+  config.querySelector('form').onsubmit=e=>{
+    if (e.submitter?.value!=='save') return;
+    const keys=boxes.filter(b=>b.checked).map(b=>b.value);
+    if (!keys.length) {
+      e.preventDefault();
+      $('config-note').textContent='Selecciona al menos una clase.';
+      return;
+    }
+    const threshold=Number($('confidence').value)/100;
+    if (threshold!==detector.threshold || keys.length!==CATEGORIES.length ||
+        keys.some(k=>!CATEGORIES.includes(k))) {
+      if (state.crossLog.length && !confirm('Cambiar el aforo borrará los resultados. ¿Continuar?')) {
+        e.preventDefault();
+        return;
+      }
+      CATEGORIES=keys;
+      detector.threshold=threshold;
+      clearStudy();
+    }
+    showTrails=$('trails').checked;
+  };
+  $('interval').onclick=()=>{
+    if (!state.crossLog.length) return showAlert('Todavía no hay cruces registrados.');
+    $('periods').showModal();
+  };
+  $('periods').querySelector('form').onsubmit=e=>{
+    if (e.submitter?.value!=='save') return;
+    const minutes=Number($('minutes').value);
+    const rows=groupCrossings(state.crossLog,minutes);
+    const header='fecha,hora_inicio,minutos,acceso,clase,entradas,salidas,sesion_id';
+    download([header,...rows.map(row=>row.map(csvCell).join(','))].join('\n'),
+      'aforo_'+minutes+'min_'+state.sessionId);
+  };
 }

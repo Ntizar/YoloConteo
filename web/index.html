@@ -1,457 +1,82 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="es">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>YoloConteo — Aforos</title>
-  <link rel="stylesheet" href="ntizar.css" />
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
-        crossorigin="anonymous" />
-  <style>
-    body { padding-bottom: 3rem; }
-
-    /* Navbar mobile: ocultar nav-links */
-    @media (max-width: 640px) {
-      .navbar-nav { display: none; }
-    }
-
-    /* Grid de contadores: 2 cols mobile, 3 en desktop */
-    .counters-grid {
-      display: grid;
-      grid-template-columns: repeat(2, 1fr);
-      gap: 1rem;
-    }
-    @media (min-width: 900px) {
-      .counters-grid { grid-template-columns: repeat(3, 1fr); }
-    }
-
-    .count-number {
-      font-size: 2.25rem;
-      font-weight: 700;
-      line-height: 1;
-      color: var(--text-primary);
-    }
-
-    /* Canvas de vídeo responsive */
-    #video-canvas {
-      width: 100%;
-      max-width: 640px;
-      display: block;
-      border-radius: var(--radius-lg);
-      background: #111;
-    }
-
-    /* Loading overlay */
-    #loading-overlay {
-      position: fixed;
-      inset: 0;
-      z-index: 10000;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      gap: 1.5rem;
-      background: rgba(0,0,0,0.85);
-      backdrop-filter: blur(10px);
-    }
-    #loading-overlay .spinner {
-      width: 48px; height: 48px;
-      border: 4px solid rgba(255,255,255,0.15);
-      border-top-color: var(--blue-500, #3b82f6);
-      border-radius: 50%;
-      animation: spin 0.8s linear infinite;
-    }
-    @keyframes spin { to { transform: rotate(360deg); } }
-    #loading-text {
-      color: #fff;
-      font-size: 1.1rem;
-      text-align: center;
-    }
-
-    /* Alertas */
-    #alert-container {
-      position: fixed;
-      top: 1rem; right: 1rem;
-      z-index: 9999;
-      display: flex;
-      flex-direction: column;
-      gap: 0.5rem;
-      max-width: 340px;
-      width: calc(100vw - 2rem);
-    }
-
-    /* Slider */
-    input[type="range"] {
-      width: 100%;
-      accent-color: var(--blue-500);
-    }
-
-    #video-section { margin-top: 1rem; }
-
-    /* Mapa Leaflet */
-    #location-map {
-      width: 100%;
-      height: 300px;
-      border-radius: var(--radius-lg);
-      margin-top: 1rem;
-      z-index: 1;
-    }
-
-    /* Orbs decorativos */
-    .orb-wrapper {
-      position: fixed; inset: 0;
-      pointer-events: none;
-      overflow: hidden;
-      z-index: 0;
-    }
-    .main-content { position: relative; z-index: 1; }
-  </style>
-<style>
-#video-canvas { max-width:min(100%, 960px); margin:auto; touch-action:manipulation }
-#tools {margin-top:12px}
-#guide,#model,#routes {font-size:.92rem;line-height:1.55;margin:.6rem 0}
-#tools button, #line-slider {min-height:44px}
-@media(max-width:960px){.navbar .navbar-nav,.navbar-brand .badge,#backend-badge{display:none}.navbar{justify-content:space-between;gap:4px}.navbar-actions{gap:4px}.navbar-brand{font-size:16px}}
-@media(max-width:600px){
-  .orb-wrapper{display:none}
-  .card,.navbar,.btn{backdrop-filter:none!important;animation:none!important}
-  #contadores .card-body,#video-card .card-body{padding:12px}
-  #contadores button.btn{min-width:85px!important;padding:10px 6px;font-size:14px}
-  #tools button.btn{flex:1;padding:8px;font-size:13px;white-space:normal}
-  .navbar .badge{font-size:10px}
-  .card,.input-group,.flex>*{min-width:0}
-  input,select{font-size:16px!important}
-  .counters-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
-}
-</style></head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>YoloConteo · Estación de aforo</title>
+<meta name="theme-color" content="#05080d">
+<link rel="stylesheet" href="station.css">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="anonymous">
+<script defer src="detector.js"></script>
+<script defer src="tracker.js"></script>
+<script defer src="counter.js"></script>
+<script defer src="app.js"></script>
+<script async src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.22.0/dist/ort.all.min.js" crossorigin="anonymous" id="runtime"></script>
+<script async src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin="anonymous" id="leaflet"></script>
+</head>
 <body>
-
-<!-- ── Loading overlay (modelo ONNX) ─────────────────────────────────── -->
-<div id="loading-overlay">
-  <div class="spinner"></div>
-  <div id="loading-text">Inicializando…</div>
+<header><div class="wrap bar">
+<h1><svg viewBox="0 0 32 32" width="30" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M3 11V3h8m10 0h8v8m0 10v8h-8m-10 0H3v-8M9 10l7 7 7-7m-7 7v7"/></svg>Yolo<span>Conteo</span></h1>
+<span class="subtitle">Estación de aforo</span>
+<button id="place"><svg width="16" viewBox="0 0 24 24"><path d="M20 10q0 5-8 12Q4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg><span id="location-display">Ubicación</span></button>
+<button id="btn-theme" aria-label="Cambiar tema"><svg width="18" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path fill="currentColor" d="M12 3a9 9 0 0 1 0 18Z"/></svg></button>
+</div></header>
+<main class="wrap">
+<div class="bar controls">
+<select id="camera-select" aria-label="Cámara"><option value="environment">Cámara trasera</option><option value="user">Cámara frontal</option></select>
+<button id="settings">Configurar aforo</button>
+<button id="btn-start" class="primary" disabled>Iniciar</button>
+<button id="btn-pause" disabled>Pausar</button>
+<button id="btn-stop" disabled>Detener</button>
 </div>
-
-<!-- ── Orbs decorativos ──────────────────────────────────────────────── -->
-<div class="orb-wrapper">
-  <div class="orb orb-blue"   style="width:400px;height:400px;top:-150px;left:-150px;opacity:0.5;"></div>
-  <div class="orb orb-orange" style="width:350px;height:350px;bottom:-120px;right:-120px;opacity:0.5;"></div>
+<div class="layout">
+<section id="video-card">
+<div class="bar heading"><h2>Visor</h2><span id="status-badge">En espera</span><time id="timer">00:00:00</time></div>
+<div id="video-section">
+<div class="stage">
+<div id="example">
+<img src="junction.svg" alt="Ejemplo de cuatro accesos y dos recorridos en una glorieta">
+<span>Ejemplo · Vista cenital</span>
 </div>
-
-<!-- ── Navbar ─────────────────────────────────────────────────────────── -->
-<nav class="navbar navbar-float">
-  <a href="#" class="navbar-brand">
-    <span class="navbar-brand-dot"></span>
-    YoloConteo
-    <span class="badge badge-glass no-dot" style="font-size:0.65rem;">Aforos</span>
-  </a>
-
-  <ul class="navbar-nav">
-    <li><a href="#contadores" class="nav-link active">Contadores</a></li>
-    <li><a href="#video-card" class="nav-link">Video</a></li>
-    <li><a href="#ubicacion-card" class="nav-link">Ubicación</a></li>
-    <li><a href="#resumen-card" class="nav-link">Resumen</a></li>
-  </ul>
-
-  <div class="navbar-actions">
-    <span id="status-badge" class="badge badge-glass no-dot">Detenido</span>
-    <span id="backend-badge" class="badge badge-blue no-dot" style="font-size:0.6rem;">—</span>
-    <button id="btn-theme" class="btn btn-ghost btn-icon" aria-label="Cambiar tema">
-      <svg width="18" height="18" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-          d="M12 3v1m0 16v1m8.66-9h-1M4.34 12h-1m15.07-6.07-.7.7M6.34 17.66l-.7.7M17.66 17.66l-.7-.7M6.34 6.34l-.7-.7M12 8a4 4 0 100 8 4 4 0 000-8z"/>
-      </svg>
-    </button>
-  </div>
-</nav>
-
-<!-- ── Contenido principal ────────────────────────────────────────────── -->
-<div class="main-content container" style="padding-top:1.5rem;">
-
-  <!-- ─── Panel de controles ─────────────────────────────────────────── -->
-  <div id="contadores" class="card card-glass glass-blue glass-specular specular-blue animate-fade-up" style="margin-bottom:1.5rem;">
-    <div class="card-header">
-      <span class="card-title">Controles</span>
-      <span id="fps-badge" class="badge badge-glass no-dot">— fps</span>
-    </div>
-    <div class="card-body">
-
-      <!-- Fuente de vídeo -->
-      <div class="input-group" style="margin-bottom:1rem;">
-        <label class="input-label">Cámara</label>
-        <select id="camera-select" class="select">
-          <option value="environment">📷 Cámara trasera</option>
-          <option value="user">🤳 Cámara frontal</option>
-        </select>
-      </div>
-
-      <p id="model" role="status"></p>
-      <!-- Botones de control -->
-      <div class="flex gap-3 flex-wrap" style="margin-bottom:1rem;">
-        <button id="btn-start" class="btn btn-primary btn-lg animate-glow-blue" style="flex:1;min-width:120px;">
-          ▶ Iniciar
-        </button>
-        <button id="btn-pause" class="btn btn-glass btn-lg" style="flex:1;min-width:120px;" disabled>
-          ⏸ Pausar
-        </button>
-        <button id="btn-stop" class="btn btn-ghost btn-lg" style="flex:1;min-width:120px;" disabled>
-          ⏹ Detener
-        </button>
-      </div>
-      <div class="flex gap-3 flex-wrap">
-        <button id="btn-reset" class="btn btn-ghost btn-lg" style="flex:1;min-width:120px;">
-          🔄 Reiniciar
-        </button>
-        <button id="btn-export" class="btn btn-accent btn-lg" style="flex:1;min-width:120px;">
-          📥 Exportar CSV
-        </button>
-      </div>
-    </div>
-  </div>
-
-  <!-- ─── Video feed (canvas) ────────────────────────────────────────── -->
-  <div id="video-card" class="card card-glass glass-intense glass-specular animate-fade-up" style="margin-bottom:1.5rem;">
-    <div class="card-header">
-      <span class="card-title">Aforo en directo</span>
-    </div>
-    <div class="card-body">
-      <div id="video-section">
-        <strong id="live"></strong>
-        <p id="guide" aria-live="polite">Inicia la cámara fija. Usa el deslizador o dibuja un acceso con dos toques sobre el vídeo.</p>
-        <canvas id="video-canvas" width="640" height="480"></canvas>
-        <div class="flex flex-wrap gap-2" id="tools">
-          <button class="btn btn-glass" id="add">+ Acceso</button>
-          <button class="btn btn-glass" id="flip">Invertir último</button>
-          <button class="btn btn-glass" id="undo">Deshacer</button>
-        </div>
-        <div id="simple" style="margin-top:1rem;">
-          <div class="progress-label">
-            <span class="text-muted" style="font-size:.8rem;">Línea de conteo</span>
-            <span class="text-blue" style="font-size:.8rem;" id="line-val">50%</span>
-          </div>
-          <input aria-label="Posición de la línea" id="line-slider" type="range" min="2" max="98" value="50" />
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <section class="card card-body" style="margin-bottom:1rem">
-    <h3>Recorridos completos</h3>
-    <p>En rotondas, traza un acceso por ramal con la flecha hacia el centro. Cada recorrido suma dos cruces.</p>
-    <div id="routes">Sin entradas enlazadas con una salida.</div>
-  </section>
-  <!-- ─── Grid de contadores ─────────────────────────────────────────── -->
-  <div class="counters-grid" style="margin-bottom:1.5rem;">
-
-    <!-- Personas -->
-    <div class="card card-accent-blue animate-fade-up delay-1">
-      <div class="card-header">
-        <span>👤 Personas</span>
-        <span class="badge badge-blue no-dot" id="count-persons-total">0</span>
-      </div>
-      <div class="card-body">
-        <div class="flex justify-between" style="margin-bottom:.5rem;">
-          <span class="text-muted">→ Entrada</span>
-          <span class="text-blue" id="count-persons-in">0</span>
-        </div>
-        <div class="flex justify-between" style="margin-bottom:.75rem;">
-          <span class="text-muted">← Salida</span>
-          <span class="text-orange" id="count-persons-out">0</span>
-        </div>
-        <div class="progress-wrap"><div class="progress-bar" id="bar-persons" style="width:0%"></div></div>
-      </div>
-    </div>
-
-    <!-- Coches -->
-    <div class="card card-accent-blue animate-fade-up delay-2">
-      <div class="card-header">
-        <span>🚗 Coches</span>
-        <span class="badge badge-blue no-dot" id="count-cars-total">0</span>
-      </div>
-      <div class="card-body">
-        <div class="flex justify-between" style="margin-bottom:.5rem;">
-          <span class="text-muted">→ Entrada</span>
-          <span class="text-blue" id="count-cars-in">0</span>
-        </div>
-        <div class="flex justify-between" style="margin-bottom:.75rem;">
-          <span class="text-muted">← Salida</span>
-          <span class="text-orange" id="count-cars-out">0</span>
-        </div>
-        <div class="progress-wrap"><div class="progress-bar" id="bar-cars" style="width:0%"></div></div>
-      </div>
-    </div>
-
-    <!-- Motos -->
-    <div class="card card-accent-blue animate-fade-up delay-3">
-      <div class="card-header">
-        <span>🏍️ Motos</span>
-        <span class="badge badge-blue no-dot" id="count-motorcycles-total">0</span>
-      </div>
-      <div class="card-body">
-        <div class="flex justify-between" style="margin-bottom:.5rem;">
-          <span class="text-muted">→ Entrada</span>
-          <span class="text-blue" id="count-motorcycles-in">0</span>
-        </div>
-        <div class="flex justify-between" style="margin-bottom:.75rem;">
-          <span class="text-muted">← Salida</span>
-          <span class="text-orange" id="count-motorcycles-out">0</span>
-        </div>
-        <div class="progress-wrap"><div class="progress-bar" id="bar-motorcycles" style="width:0%"></div></div>
-      </div>
-    </div>
-
-    <!-- Autobuses -->
-    <div class="card card-accent-orange animate-fade-up delay-1">
-      <div class="card-header">
-        <span>🚌 Autobuses</span>
-        <span class="badge badge-orange no-dot" id="count-buses-total">0</span>
-      </div>
-      <div class="card-body">
-        <div class="flex justify-between" style="margin-bottom:.5rem;">
-          <span class="text-muted">→ Entrada</span>
-          <span class="text-blue" id="count-buses-in">0</span>
-        </div>
-        <div class="flex justify-between" style="margin-bottom:.75rem;">
-          <span class="text-muted">← Salida</span>
-          <span class="text-orange" id="count-buses-out">0</span>
-        </div>
-        <div class="progress-wrap"><div class="progress-bar orange" id="bar-buses" style="width:0%"></div></div>
-      </div>
-    </div>
-
-    <!-- Camiones -->
-    <div class="card card-accent-orange animate-fade-up delay-2">
-      <div class="card-header">
-        <span>🚛 Camiones</span>
-        <span class="badge badge-orange no-dot" id="count-trucks-total">0</span>
-      </div>
-      <div class="card-body">
-        <div class="flex justify-between" style="margin-bottom:.5rem;">
-          <span class="text-muted">→ Entrada</span>
-          <span class="text-blue" id="count-trucks-in">0</span>
-        </div>
-        <div class="flex justify-between" style="margin-bottom:.75rem;">
-          <span class="text-muted">← Salida</span>
-          <span class="text-orange" id="count-trucks-out">0</span>
-        </div>
-        <div class="progress-wrap"><div class="progress-bar orange" id="bar-trucks" style="width:0%"></div></div>
-      </div>
-    </div>
-
-    <!-- Bicicletas -->
-    <div class="card card-accent-blue animate-fade-up delay-3">
-      <div class="card-header">
-        <span>🚲 Bicicletas</span>
-        <span class="badge badge-blue no-dot" id="count-bicycles-total">0</span>
-      </div>
-      <div class="card-body">
-        <div class="flex justify-between" style="margin-bottom:.5rem;">
-          <span class="text-muted">→ Entrada</span>
-          <span class="text-blue" id="count-bicycles-in">0</span>
-        </div>
-        <div class="flex justify-between" style="margin-bottom:.75rem;">
-          <span class="text-muted">← Salida</span>
-          <span class="text-orange" id="count-bicycles-out">0</span>
-        </div>
-        <div class="progress-wrap"><div class="progress-bar" id="bar-bicycles" style="width:0%"></div></div>
-      </div>
-    </div>
-
-  </div>
-
-  <!-- ─── Totales globales ────────────────────────────────────────────── -->
-  <div class="card card-gradient-border animate-fade-up" style="margin-bottom:1.5rem;">
-    <div class="card-header">
-      <span class="card-title text-gradient">Total sesión</span>
-    </div>
-    <div class="card-body">
-      <div class="flex justify-between items-center gap-4 flex-wrap">
-        <div class="text-center" style="flex:1;">
-          <div style="font-size:2.5rem;font-weight:700;" class="text-blue" id="global-in">0</div>
-          <div class="text-muted" style="font-size:.85rem;">→ Entradas</div>
-        </div>
-        <div class="text-center" style="flex:1;">
-          <div style="font-size:2.5rem;font-weight:700;" class="text-orange" id="global-out">0</div>
-          <div class="text-muted" style="font-size:.85rem;">← Salidas</div>
-        </div>
-        <div class="text-center" style="flex:1;">
-          <div style="font-size:2.5rem;font-weight:700;color:var(--text-primary);" id="global-total">0</div>
-          <div class="text-muted" style="font-size:.85rem;">Total</div>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <!-- ─── Ubicación + Mapa ──────────────────────────────────────────── -->
-  <div id="ubicacion-card" class="card card-glass glass-specular animate-fade-up" style="margin-bottom:1.5rem;">
-    <div class="card-header">
-      <span class="card-title">📍 Ubicación</span>
-      <span class="text-muted" id="location-display" style="font-size:.8rem;">—</span>
-    </div>
-    <div class="card-body">
-      <div class="input-group" style="margin-bottom:1rem;">
-        <label class="input-label">Nombre del lugar</label>
-        <div class="flex gap-2">
-          <input id="location-input" class="input" type="text"
-            placeholder="Ej. Gran Vía 28, Madrid" />
-          <button id="btn-set-location" class="btn btn-glass btn-sm" style="white-space:nowrap;">
-            Guardar
-          </button>
-        </div>
-      </div>
-      <button id="btn-gps" class="btn btn-primary btn-block" style="margin-bottom:1rem;">
-        📡 Usar mi GPS (navegador)
-      </button>
-      <div class="text-muted" style="font-size:.75rem;margin-bottom:.5rem;">
-        O haz clic en el mapa para seleccionar ubicación:
-      </div>
-      <div id="location-map"></div>
-    </div>
-  </div>
-
-  <!-- ─── Tabla resumen ──────────────────────────────────────────────── -->
-  <div id="resumen-card" class="card animate-fade-up" style="margin-bottom:1.5rem;">
-    <div class="card-header">
-      <span class="card-title">Resumen</span>
-    </div>
-    <div class="card-body p-0">
-      <div class="table-glass">
-        <table class="table table-striped table-compact">
-          <thead>
-            <tr>
-              <th>Categoría</th>
-              <th>→ Entrada</th>
-              <th>← Salida</th>
-              <th>Total</th>
-            </tr>
-          </thead>
-          <tbody id="summary-tbody"></tbody>
-        </table>
-      </div>
-    </div>
-  </div>
-
+<canvas id="video-canvas" hidden width="640" height="480" aria-label="Imagen de cámara y accesos"></canvas>
 </div>
-
-<!-- ── Créditos ───────────────────────────────────────────────────────── -->
-<footer style="text-align:center; padding:1.5rem 1rem 0.5rem; opacity:0.6; font-size:0.85rem;">
-  Hecho por <strong>David Antizar</strong> · <a href="https://github.com/Ntizar/YoloConteo" target="_blank" style="color:inherit;">GitHub</a>
-</footer>
-
-<!-- ── Alertas ────────────────────────────────────────────────────────── -->
-<div id="alert-container" aria-live="polite"></div>
-
-<!-- ── Scripts CDN ────────────────────────────────────────────────────── -->
-<script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.22.0/dist/ort.all.min.js"
-        crossorigin="anonymous"></script>
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
-        crossorigin="anonymous"></script>
-
-<!-- ── Scripts de la aplicación ───────────────────────────────────────── -->
-<script src="detector.js"></script>
-<script src="tracker.js"></script>
-<script src="counter.js"></script>
-<script src="app.js"></script>
-
-</body>
-</html>
+<div class="bar strip"><span id="loading-overlay"><span id="loading-text">Preparando detector…</span></span><span id="model"></span><span id="live"></span><span id="fps-badge">— fps</span></div>
+<div class="pad">
+<div class="bar tools"><button id="add" disabled>+ Acceso</button><button id="flip" disabled>Invertir último</button><button id="undo" disabled>Deshacer</button></div>
+<label id="simple">Línea vertical<input id="line-slider" type="range" min="2" max="98" value="50"><output id="line-val">50%</output></label>
+<p id="guide" aria-live="polite">Inicia la cámara fija. Para una rotonda, dibuja un acceso por ramal con las flechas hacia el centro.</p>
+</div></div></section>
+<aside>
+<section>
+<div class="bar heading"><h2>Resultados</h2><button id="btn-reset">Reiniciar</button></div>
+<div class="stats"><div>Cruces<b id="global-total">0</b></div><div>Entradas<b id="global-in">0</b></div><div>Salidas<b id="global-out">0</b></div></div>
+<table><thead><tr><th>Clase</th><th>Entran</th><th>Salen</th><th>Total</th></tr></thead><tbody id="summary-tbody"></tbody></table>
+<div class="bar pad export"><button id="btn-export">Exportar CSV</button><button id="interval">CSV por intervalos</button></div>
+</section>
+<section>
+<div class="bar heading"><h2>Origen y destino</h2><span id="trips">0 viajes</span></div>
+<div class="pad"><div id="routes">Sin recorridos completos.</div>
+<p>Cada viaje enlaza una entrada y una salida del mismo objeto. Suma dos cruces.</p></div>
+</section></aside>
+</div>
+<footer>YoloConteo · David Antizar <span>El vídeo se procesa en este dispositivo.</span></footer>
+</main>
+<dialog id="config"><form method="dialog">
+<div class="bar heading"><h2>Configurar aforo</h2><button value="cancel" aria-label="Cerrar">×</button></div>
+<div class="pad">
+<label>Perfil<select id="profile"><option value="base">Movilidad general</option><option value="road">Carretera</option><option value="walk">Acera y paseo</option><option value="all">Todas las clases disponibles</option><option value="custom">Personalizado</option></select></label>
+<fieldset><legend>Clases que se contabilizan</legend><div id="classes"></div></fieldset>
+<label>Confianza mínima <output id="pct">25 %</output><input type="range" min="15" max="85" step="5" value="25" id="confidence"></label>
+<p>Sube el umbral para descartar detecciones dudosas. Puede perder objetos pequeños.</p>
+<label><input id="trails" type="checkbox" checked> Mostrar trayectorias</label>
+<p id="config-note"></p><button value="save" class="primary">Aplicar</button>
+</div></form></dialog>
+<dialog id="location"><div class="bar heading"><h2>Punto de aforo</h2><button id="close-location">Cerrar</button></div>
+<div class="pad"><label>Nombre del lugar<input type="text" id="location-input" placeholder="Calle, tramo o intersección"></label>
+<div class="bar"><button id="btn-set-location">Guardar nombre</button><button id="btn-gps">Usar GPS</button></div>
+<p>También puedes marcar el punto en el mapa. La consulta de dirección envía las coordenadas a OpenStreetMap.</p>
+<div id="location-map"></div></div></dialog>
+<dialog id="periods"><form method="dialog"><div class="bar heading"><h2>Exportar por intervalos</h2><button value="cancel" aria-label="Cerrar">×</button></div>
+<div class="pad"><label>Duración<select id="minutes"><option>5</option><option selected>15</option><option>30</option><option>60</option></select> minutos</label><p>Solo incluye intervalos con cruces, agrupados por hora local, acceso, clase y sentido.</p><button class="primary" value="save">Descargar CSV</button></div></form></dialog>
+<div id="alert-container" role="status"></div>
+</body></html>
