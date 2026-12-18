@@ -71,7 +71,9 @@ Todo opcional, encima del conteo. La guía completa vive en la app (botón **?**
 
 **Atascos.** El panel **Velocidad y atascos** muestra en vivo: flujo por minuto, vehículos quietos ahora, vehículos **en cola** (parados más de 5 s), y por clase: velocidad media, **P85** y tiempo quieto medio. El umbral de «quieto» se ajusta en Ajustes (1–10 km/h).
 
-**Registro.** Con cámara fija, cada objeto guarda su historial: posición en metros, velocidad y estado, podado a 800 puntos por objeto. Exportaciones: **CSV** (cada cruce con velocidad, posición, estado y semáforo), **CSV por intervalos** (aforo agrupado), **CSV recorridos** (la serie completa de posiciones) y **JSON sesión** (config, contadores, semáforos, analítica y recorridos).
+**Registro.** Con cámara fija, cada objeto guarda su historial: posición en metros, velocidad y estado, podado a 800 puntos por objeto. Exportaciones: **CSV** (cada cruce con velocidad, posición, estado y semáforo), **CSV por intervalos** (aforo agrupado), **CSV recorridos** (la serie completa de posiciones), **JSON sesión** (config, contadores, semáforos, analítica y recorridos) y **Excel + imagen** (XLSX generado en el cliente con el aforo, la sesión y una captura del frame con la calibración incrustada).
+
+**Análisis automático (✨ Auto).** Un modelo de visión (`nesi3-A3B` vía una función serverless de Vercel, con `nesi-vision`/nan como alternativas) analiza el frame y propone el rectángulo del suelo con sus medidas, los accesos y los semáforos. Se aplican como punto de partida: la rejilla proyectada verifica el encaje y todo queda editable a mano. La función `api/vision.js` necesita la clave en Vercel → Settings → Environment Variables (`NESI_API_KEY` o `NAN_API_KEY`).
 
 **Límites.** La velocidad exige calibración y cámara fija; sin ella se muestra la velocidad aparente en píxeles/s. El semáforo necesita la luz visible y sin saturación. La rejilla proyectada es la forma más rápida de detectar una calibración mala.
 
@@ -137,10 +139,14 @@ YoloConteo/
 │   ├── semaforo.js         #   Lectura de color de un ROI (rojo/ámbar/verde)
 │   ├── analitica.js        #   Velocidades, quietos, colas y flujo
 │   ├── registro.js         #   CSV de eventos, recorridos y JSON de sesión
+│   ├── vision.js           #   Interpreta la respuesta del modelo de visión
+│   ├── xlsx.js             #   XLSX mínimo con imagen incrustada (sin deps)
 │   ├── app.js              #   Orquestación: cámara, UI, GPS, mapa, CSV
 │   ├── station.css          #   Estilos
 │   ├── yolov8n.onnx        #   Modelo YOLOv8n (~12 MB)
 │   └── serve.py            #   Servidor local de desarrollo
+├── api/
+│   └── vision.js           #   Función Vercel: frame → escena (visión por API)
 ├── export_model.py         # Exporta yolov8n.pt → web/yolov8n.onnx
 ├── iniciar.bat             # Lanzador rápido Windows
 ├── start.py                # Lanzador cross-platform

@@ -14,6 +14,8 @@
 <script defer src="semaforo.js"></script>
 <script defer src="analitica.js"></script>
 <script defer src="registro.js"></script>
+<script defer src="vision.js"></script>
+<script defer src="xlsx.js"></script>
 <script defer src="app.js"></script>
 <script async src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.22.0/dist/ort.all.min.js" crossorigin="anonymous" id="runtime"></script>
 <script async src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin="anonymous" id="leaflet"></script>
@@ -47,7 +49,7 @@
 </div>
 <div class="bar strip"><span id="loading-overlay"><span id="loading-text">Preparando detector…</span></span><span id="model"></span><span id="live"></span><span id="fps-badge">— fps</span></div>
 <div class="pad">
-<div class="bar tools"><button id="add" disabled>+ Acceso</button><button id="btn-calibrar" disabled>Calibrar</button><button id="btn-semaforo" disabled>+ Semáforo</button><button id="flip" disabled>Invertir último</button><button id="undo" disabled>Deshacer</button></div>
+<div class="bar tools"><button id="add" disabled>+ Acceso</button><button id="btn-calibrar" disabled>Calibrar</button><button id="btn-semaforo" disabled>+ Semáforo</button><button id="btn-auto" disabled title="Analizar la escena con un modelo de visión">✨ Auto</button><button id="flip" disabled>Invertir último</button><button id="undo" disabled>Deshacer</button></div>
 <label id="simple">Línea vertical<input id="line-slider" type="range" min="2" max="98" value="50"><output id="line-val">50%</output></label>
 <p id="guide" aria-live="polite">Inicia la cámara fija. Para una rotonda, dibuja un acceso por ramal con las flechas hacia el centro.</p>
 </div></div></section>
@@ -56,7 +58,7 @@
 <div class="bar heading"><h2>Resultados</h2><button id="btn-reset">Reiniciar</button></div>
 <div class="stats"><div>Cruces<b id="global-total">0</b></div><div>Entradas<b id="global-in">0</b></div><div>Salidas<b id="global-out">0</b></div></div>
 <table><thead><tr><th>Clase</th><th>Entran</th><th>Salen</th><th>Total</th></tr></thead><tbody id="summary-tbody"></tbody></table>
-<div class="bar pad export"><button id="btn-export">Exportar CSV</button><button id="interval">CSV por intervalos</button><button id="btn-recorridos">CSV recorridos</button><button id="btn-json">JSON sesión</button></div>
+<div class="bar pad export"><button id="btn-export">Exportar CSV</button><button id="interval">CSV por intervalos</button><button id="btn-recorridos">CSV recorridos</button><button id="btn-json">JSON sesión</button><button id="btn-excel" title="XLSX con la imagen de calibración incrustada">Excel + imagen</button></div>
 </section>
 <section>
 <div class="bar heading"><h2>Velocidad y atascos</h2><span id="cal-note">Sin calibrar</span></div>
@@ -126,12 +128,13 @@
 <p><b>+ Acceso</b>: dos toques definen una línea vertical; la flecha marca la <b>entrada</b> y la cola, la <b>salida</b>. Un acceso por ramal; en una rotonda, todos apuntando hacia el centro. Con un acceso solo se cuenta el paso; con dos, los recorridos entrada→salida.</p>
 <h3>4 · Calibrar (velocidades y distancias)</h3>
 <p><b>Calibrar</b>: toca 4 puntos del suelo en orden (izq-inf → der-inf → der-sup → izq-sup) y metel sus medidas reales. La <b>rejilla verde</b> proyectada debe encajar con el asfalto: si no encaja, repite con un rectángulo mayor. Con la calibración activa: km/h por vehículo, media y P85 por clase, y posición de todo objeto en metros en el registro.</p>
+<p><b>✨ Auto</b>: un modelo de visión analiza el frame y propone el rectángulo del suelo con sus medidas, los accesos y los semáforos. Tú revisas la rejilla y confirmas. Necesita la clave del modelo configurada en el servidor (Vercel → Environment Variables).</p>
 <h3>5 · Semáforos (opcional)</h3>
 <p><b>+ Semáforo</b>: dos toques sobre la luz y la app lee su color (rojo/ámbar/verde) cada 300 ms. También los propone la detección automática. Cada cruce del CSV lleva el estado en ese instante: los cruces en rojo son los que saltaron.</p>
 <h3>6 · Leer el atasco</h3>
 <p>En <b>Velocidad y atascos</b>: flujo por minuto, quietos ahora, vehículos <b>en cola</b> (parados más de 5 s), y por clase: velocidad media, P85 y tiempo quieto medio. Un tramo con mucho flujo y velocidades bajas es un atasco; el registro guarda cuanto pasó.</p>
 <h3>7 · Exportar</h3>
-<p><b>CSV</b>: cada cruce con velocidad, posición en metros, estado y semáforo. <b>CSV por intervalos</b>: aforo agrupado. <b>CSV recorridos</b>: la serie de posiciones de cada objeto. <b>JSON sesión</b>: todo (config, contadores, semáforos, recorridos) para análisis fino.</p>
+<p><b>CSV</b>: cada cruce con velocidad, posición en metros, estado y semáforo. <b>CSV por intervalos</b>: aforo agrupado. <b>CSV recorridos</b>: la serie de posiciones de cada objeto. <b>JSON sesión</b>: todo (config, contadores, semáforos, recorridos) para análisis fino. <b>Excel + imagen</b>: XLSX con el aforo, la sesión y una captura del frame con la calibración entera incrustada.</p>
 <h3>Consejos</h3>
 <p>· La calibración y los semáforos se guardan en el dispositivo: sobreviven a recargas. · Editar accesos o clases borra el aforo; calibrar o marcar semáforos no. · Con poca luz sube la confianza. · El registro admite sesiones largas: los puntos por objeto se podan a 800.</p>
 </div></dialog>

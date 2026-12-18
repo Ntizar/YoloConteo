@@ -475,6 +475,7 @@ function updateStatusUI(status) {
   $('add').disabled=!state.running;
   $('btn-calibrar').disabled=!state.running;
   $('btn-semaforo').disabled=!state.running;
+  $('btn-auto').disabled=!state.running;
   $('flip').disabled=$('undo').disabled=!counter.gates.length;
   if (!state.running) {
     $('live').textContent='';
@@ -857,6 +858,148 @@ function updateAnaliticaUI() {
     ? `Calibrado ${calibracion.ancho}×${calibracion.fondo} m · ${calibracion.errorPx.toFixed(1)} px`
     : 'Sin calibrar';
   updateSemaforosUI(ahora);
+}
+
+/* ── Análisis automático de la escena (visión por API) ─────────────────── */
+
+async function analizarEscena() {
+  if (!state.running) return showAlert('Inicia la cámara primero');
+  if (!snapshot.width) return showAlert('Todavía no hay fotograma');
+
+  const off=document.createElement('canvas');
+  const escala=Math.min(1,800/snapshot.width);
+  off.width=Math.round(snapshot.width*escala);
+  off.height=Math.round(snapshot.height*escala);
+  off.getContext('2d').drawImage(snapshot,0,0,off.width,off.height);
+  const imagen=off.toDataURL('image/jpeg',0.75);
+
+  showAlert('Analizando la escena… (hasta ~20 s)','info');
+  const ctrl=new AbortController();
+  const t=setTimeout(()=>ctrl.abort(),90000);
+  let j;
+  try {
+    const r=await fetch('/api/vision',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({imagen}),signal:ctrl.signal});
+    j=await r.json().catch(()=>null);
+    if (!r.ok || !j || !j.ok) throw new Error((j&&j.error)||'HTTP '+r.status);
+  } catch(e) {
+    clearTimeout(t);
+    return showAlert('Análisis automático: '+e.message,'warning',7000);
+  }
+  clearTimeout(t);
+
+  const datos=j.datos, w=canvas.width, h=canvas.height;
+  const aplicados=[];
+  if (datos.suelo && datos.suelo.rectangulo) {
+    puntosCalib=datos.suelo.rectangulo.map(([u,v])=>[u*w,v*h]);
+    if (datos.suelo.ancho_m) $('calib-ancho').value=datos.suelo.ancho_m;
+    if (datos.suelo.fondo_m) $('calib-fondo').value=datos.suelo.fondo_m;
+    aplicados.push('suelo ('+datos.suelo.tipo+
+      (datos.suelo.ancho_m?', '+datos.suelo.ancho_m+'×'+datos.suelo.fondo_m+' m':'')+')');
+  }
+  if (datos.accesos.length) {
+    if (!counter.gates.length) {
+      for (const a of datos.accesos) counter.gates.push([a.p1[0]*w,a.p1[1]*h,a.p2[0]*w,a.p2[1]*h]);
+      aplicados.push(datos.accesos.length+' accesos');
+    } else aplicados.push(datos.accesos.length+' accesos propuestos (ya hay accesos)');
+  }
+  if (datos.semaforos.length) {
+    for (const [[x1,y1],[x2,y2]] of datos.semaforos) {
+      const s=new Semaforo(semaforos.length+1,
+        [Math.min(x1,x2)*w,Math.min(y1,y2)*h,Math.max(x1,x2)*w,Math.max(y1,y2)*h],true);
+      s._ultimaDet=performance.now();
+      semaforos.push(s);
+    }
+    guardarSemaforos();
+    aplicados.push(datos.semaforos.length+' semáforos');
+  }
+  updateSemaforosUI();
+  if (puntosCalib.length===4) {
+    editing=true; editMode='calibrar';
+    $('calibrar').showModal();
+    showAlert('Escena analizada: '+aplicados.join(' · ')+'. Revisa la rejilla y pulsa Calibrar.','success',7000);
+  } else {
+    showAlert('Escena analizada: '+(aplicados.join(' · ')||'nada útil'),'success',6000);
+  }
+}
+
+/* ── Excel con la imagen de calibración incrustada ─────────────────────── */
+
+function capturaCalibracion() {
+  if (!canvas || !snapshot.width) return null;
+  const off=document.createElement('canvas');
+  off.width=canvas.width; off.height=canvas.height;
+  const c=off.getContext('2d');
+  c.fillStyle='#05080d'; c.fillRect(0,0,off.width,off.height);
+  c.drawImage(snapshot,0,0);
+  try { drawAnnotations(c,[]); } catch(e) {}
+  return off.toDataURL('image/jpeg',0.8);
+}
+
+function dataUAEBytes(u) {
+  const b=atob(u.split(',')[1]);
+  const a=new Uint8Array(b.length);
+  for (let i=0;i<b.length;i++) a[i]=b.charCodeAt(i);
+  return a;
+}
+
+function filasEventos() {
+  const filas=[['fecha','hora','tipo','direccion','total_tipo','total_dir0','total_dir1',
+    'ubicacion','latitude','longitude','sesion_id','id_objeto','acceso','origen','duracion_s',
+    'velocidad_kmh','mundo_x','mundo_y','estado','semaforo']];
+  for (const r of state.crossLog)
+    filas.push([r.fecha,r.hora,r.tipo,r.direccion,r.total_tipo,r.total_dir0,r.total_dir1,
+      r.ubicacion,r.latitude,r.longitude,r.sesion_id,r.trackId,r.gate,r.origin,r.seconds,
+      r.velocidad,r.mundoX,r.mundoY,r.estado,r.semaforo]);
+  return filas;
+}
+
+function filasSesion() {
+  const f=[['Campo','Valor'],
+    ['Sesión',state.sessionId],
+    ['Fecha',new Date().toLocaleString('es-ES')],
+    ['Ubicación',state.location.name||''],
+    ['Calibración',calibracion.activa
+      ? `${calibracion.ancho}×${calibracion.fondo} m · error ${calibracion.errorPx.toFixed(1)} px`
+      : 'sin calibrar'],
+    ['Semáforos',semaforos.length
+      ? semaforos.map(s=>'S'+s.id+': '+SEMAFORO_ETIQUETAS[s.estado]).join(' · ')
+      : 'ninguno'],
+    ['Umbral quieto',umbralQuieto+' km/h'],
+    ['','','',''],
+    ['Conteo por clase','Entradas','Salidas','Total'],
+  ];
+  CATEGORIES.forEach(cat=>{
+    const c=counter.getCounts()[cat]||{in:0,out:0,total:0};
+    f.push([CAT_LABELS[cat],c.in,c.out,c.total]);
+  });
+  return f;
+}
+
+function exportarExcel() {
+  if (!state.crossLog.length && !analitica.objetos.size)
+    return showAlert('Todavía no hay datos que exportar.');
+  const imagen=capturaCalibracion();
+  const hojaImg=imagen?{bytes:dataUAEBytes(imagen),anchoPx:canvas.width,altoPx:canvas.height}:null;
+  let bytes;
+  try {
+    bytes=xlsxSesion({
+      hojas:[
+        {nombre:'Aforo',filas:filasEventos(),
+         anchos:[12,10,12,10,11,11,11,14,10,11,16,9,8,8,11,13,9,9,11,10]},
+        {nombre:'Sesión',filas:filasSesion(),anchos:[16,14,10,10]},
+      ],
+      imagen:hojaImg,
+    });
+  } catch(e) {
+    return showAlert('Excel: '+e.message,'danger');
+  }
+  const blob=new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement('a');
+  a.href=url; a.download='sesion_'+state.sessionId+'.xlsx'; a.click();
+  URL.revokeObjectURL(url);
+  showAlert('Excel exportado'+(hojaImg?' · con imagen de calibración':'')+' ✓','success');
 }
 
 /* ══════════════════════════════════════════════════════════════════════════════
@@ -1245,6 +1388,8 @@ function setupPanel() {
   $('close-ayuda').onclick=()=>$('ayuda').close();
   $('btn-recorridos').onclick=exportRecorridos;
   $('btn-json').onclick=exportJSON;
+  $('btn-auto').onclick=analizarEscena;
+  $('btn-excel').onclick=exportarExcel;
   $('btn-quitar-cal').onclick=quitarCalibracion;
   $('calib-preset').onchange=e=>{
     const [a,f]=e.target.value.split(',');
