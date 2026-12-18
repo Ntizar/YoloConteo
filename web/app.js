@@ -63,9 +63,26 @@ async function initDetector() {
     const progress = msg => { text.textContent = msg; };
     let name = 'YOLO26n';
     try {
-      const response = await fetch('yolo26n.onnx');
-      if (!response.ok) throw Error(response.status);
-      await detector.init(new Uint8Array(await response.arrayBuffer()), progress);
+      const controller = new AbortController();
+      const timer = setTimeout(()=>controller.abort(), 15000);
+      let bytes;
+      try {
+        let response = await fetch('yolo26n.onnx',{signal:controller.signal});
+        if (!response.ok) {
+          progress('Descargando YOLO26n…');
+          response = await fetch('https://huggingface.co/onnx-community/yolo26n-ONNX/resolve/main/onnx/model.onnx',
+            {signal:controller.signal,credentials:'omit'});
+        }
+        if (!response.ok) throw Error(response.status);
+        bytes = new Uint8Array(await response.arrayBuffer());
+        const digest = new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
+        const hash = Array.from(digest,n=>n.toString(16).padStart(2,'0')).join('');
+        if (hash !== 'cda08d9440217e243e075ee839f40383c59b3f973e493f9f6c7452922a69436e')
+          throw Error('SHA-256 inesperado');
+      } finally {
+        clearTimeout(timer);
+      }
+      await detector.init(bytes, progress);
     } catch (error) {
       console.warn('Modelo de respaldo',error);
       name = 'YOLOv8n';

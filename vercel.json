@@ -1,5 +1,5 @@
 {
-  "buildCommand": "node prepare-model.mjs",
+  "buildCommand": "",
   "installCommand": "",
   "outputDirectory": "web",
   "headers": [

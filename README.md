@@ -86,9 +86,9 @@ Abre `http://localhost:8000` en Chrome o Edge.
 
 ## Despliegue en producción
 
-Ejecuta `node prepare-model.mjs` desde la raíz antes de servir `web/` para incluir YOLO26n. Vercel lo ejecuta al compilar. El script valida el SHA-256 antes de guardar el modelo. Si falla, la copia incluida de YOLOv8n sigue disponible. El navegador necesita conexión para las bibliotecas externas.
+Ejecuta `node prepare-model.mjs` desde la raíz antes de servir `web/` para incluir YOLO26n. En el despliegue estático, si falta el modelo local, el navegador lo descarga de Hugging Face sin credenciales y verifica su SHA-256. El script valida el SHA-256 antes de guardar el modelo. Si falla, la copia incluida de YOLOv8n sigue disponible. El navegador necesita conexión para las bibliotecas externas.
 
-- **Vercel** (usado actualmente): conecta el repo, directorio de publicación `web/`, con el comando de compilación de `vercel.json`.
+- **Vercel** (usado actualmente): conecta el repo, directorio de publicación `web/`, sin comando de compilación.
 - **Netlify**: mismo proceso que Vercel.
 - **GitHub Pages**: `git subtree push --prefix web origin gh-pages`
 
