@@ -57,7 +57,8 @@ class Detector {
     // Rutas para los archivos .wasm del runtime (pinned a la misma versión que el JS)
     ort.env.wasm.wasmPaths = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_VERSION}/dist/`;
 
-    const backends = ['webgpu', 'wasm'];
+    ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(3,navigator.hardwareConcurrency || 1) : 1;
+    const backends = navigator.gpu ? ['webgpu','wasm'] : ['wasm'];
 
     for (const ep of backends) {
       try {
@@ -108,29 +109,38 @@ class Detector {
     const feeds = {};
     feeds[this.session.inputNames[0]] = tensor;
     const result = await this.session.run(feeds);
-    const output = result[this._outputName];
-
-    if (!output) {
-      console.error('[Detector] No output tensor found. Keys:', Object.keys(result));
-      return [];
-    }
-
-    // Debug: log en la primera detección
-    if (this._debugOnce) {
-      this._debugOnce = false;
-      const raw = output.data;
-      const nDet = output.dims[2];
-      let maxS = 0;
-      for (let i = 0; i < nDet; i++) {
-        for (let c = 4; c < 84; c++) {
-          const s = raw[c * nDet + i];
-          if (s > maxS) maxS = s;
-        }
+    try {
+      if (result.pred_boxes && result.logits) {
+        return this.decode26(result.pred_boxes, result.logits);
       }
-      console.log(`[Detector] Output shape: [${output.dims}], max class score: ${maxS.toFixed(4)}, pixels sample: [${input[0].toFixed(3)}, ${input[1].toFixed(3)}, ${input[2].toFixed(3)}]`);
+      const output = result[this._outputName];
+      if (output?.dims[1] !== 84) throw Error('Modelo incompatible');
+      return this._postprocess(output, origW, origH);
+    } finally {
+      tensor.dispose();
+      Object.values(result).forEach(output=>output.dispose());
     }
+  }
 
-    return this._postprocess(output, origW, origH);
+  // onnx-community: centros y tamaños normalizados, puntuaciones sin sigmoid.
+  decode26(boxes, logits) {
+    const found = [];
+    for (let i=0;i<boxes.dims[1];i++) {
+      const scores = logits.data.subarray(i*80,i*80+80);
+      let id = 0;
+      for (let j=1;j<80;j++) if (scores[j]>scores[id]) id=j;
+      const info=COCO_CLASSES[id];
+      const confidence=1/(1+Math.exp(-scores[id]));
+      if (!info || confidence<CONF_THRESHOLD) continue;
+      const scale=MODEL_INPUT_SIZE/this._lbScale;
+      const b=boxes.data;
+      const x=b[4*i]*scale-this._lbOffsetX/this._lbScale;
+      const y=b[4*i+1]*scale-this._lbOffsetY/this._lbScale;
+      const w=b[4*i+2]*scale/2, h=b[4*i+3]*scale/2;
+      found.push({...info,categoria:info.key,classId:id,confidence,
+        center:[x,y],bbox:[x-w,y-h,x+w,y+h]});
+    }
+    return this._nms(found);
   }
 
   /* ── Preprocesado ───────────────────────────────────────────────────── */
@@ -141,8 +151,8 @@ class Detector {
    * a RGB float32 en formato NCHW (lo que espera YOLO).
    */
   _preprocess(video) {
-    const vw = video.videoWidth  || MODEL_INPUT_SIZE;
-    const vh = video.videoHeight || MODEL_INPUT_SIZE;
+    const vw = video.videoWidth || video.width || MODEL_INPUT_SIZE;
+    const vh = video.videoHeight || video.height || MODEL_INPUT_SIZE;
 
     // Letterbox: escala manteniendo aspect ratio
     const scale = Math.min(MODEL_INPUT_SIZE / vw, MODEL_INPUT_SIZE / vh);
@@ -164,7 +174,7 @@ class Detector {
     const { data } = this._offCtx.getImageData(0, 0, MODEL_INPUT_SIZE, MODEL_INPUT_SIZE);
 
     const size  = MODEL_INPUT_SIZE * MODEL_INPUT_SIZE;
-    const float = new Float32Array(3 * size);
+    const float = this.buffer ??= new Float32Array(3 * size);
 
     for (let i = 0; i < size; i++) {
       const px = i * 4;

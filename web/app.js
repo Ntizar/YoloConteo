@@ -26,17 +26,10 @@ const state = {
 const IS_MOBILE = /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent)
                   || ('ontouchstart' in window && screen.width < 1024);
 
-/**
- * En móvil: inferir cada SKIP_FRAMES frames y reusar detecciones en los
- * frames intermedios. Esto multiplica el FPS visible sin perder tracking.
- * En desktop no se salta ningún frame.
- */
-const SKIP_FRAMES = IS_MOBILE ? 3 : 1;
-
 let detector, tracker, counter;
 let video, canvas, ctx;
 let map, mapMarker;
-let _lineDebounce = null;
+
 
 /* ── Helpers DOM ──────────────────────────────────────────────────────────── */
 
@@ -65,15 +58,20 @@ async function initDetector() {
   show(overlay);
   try {
     detector = new Detector();
-    tracker  = new Tracker({ maxAge: 20, iouThreshold: 0.25 });
-    counter  = new Counter({
-      onCross: (cat, dir, trackId) => logCross(cat, dir, trackId),
-    });
-
-    await detector.init('yolov8n.onnx', (msg) => {
-      if (text) text.textContent = msg;
-    });
-
+    tracker = new Tracker();
+    counter = new Counter({onCross:logCross});
+    const progress = msg => { text.textContent = msg; };
+    let name = 'YOLO26n';
+    try {
+      const response = await fetch('yolo26n.onnx');
+      if (!response.ok) throw Error(response.status);
+      await detector.init(new Uint8Array(await response.arrayBuffer()), progress);
+    } catch (error) {
+      console.warn('Modelo de respaldo',error);
+      name = 'YOLOv8n';
+      await detector.init('yolov8n.onnx',progress);
+    }
+    $('model').textContent = name + ' · ' + detector.backend.toUpperCase() + ' · Vídeo procesado en el dispositivo';
     state.backend = detector.backend;
     const badge = $('backend-badge');
     if (badge) badge.textContent = detector.backend.toUpperCase();
@@ -81,8 +79,9 @@ async function initDetector() {
   } catch (e) {
     if (text) text.textContent = `Error cargando modelo: ${e.message}`;
     console.error('[initDetector] Error:', e);
-    // Ocultar overlay después de 5s para permitir usar la app sin detección
-    setTimeout(() => hide(overlay), 5000);
+    $('model').textContent = 'No se pudo cargar el detector. Comprueba la conexión y recarga.';
+    $('btn-start').disabled = true;
+    hide(overlay);
     return;
   }
   hide(overlay);
@@ -96,33 +95,12 @@ async function enumerateCameras() {
   if (!select) return;
 
   try {
-    // Se necesita un stream temporal para obtener permisos y labels
-    const tempStream = await navigator.mediaDevices.getUserMedia({ video: true });
-    tempStream.getTracks().forEach(t => t.stop());
-
     const devices = await navigator.mediaDevices.enumerateDevices();
     const cameras = devices.filter(d => d.kind === 'videoinput');
 
-    select.innerHTML = '';
-    cameras.forEach((cam, i) => {
-      const opt = document.createElement('option');
-      opt.value = cam.deviceId;
-      opt.textContent = cam.label || `Cámara ${i + 1}`;
-      select.appendChild(opt);
+    cameras.filter(c=>c.deviceId).forEach((cam,i)=>{
+      select.add(new Option(cam.label || 'Cámara '+(i+1),cam.deviceId));
     });
-
-    // Añadir opción "Cámara trasera" y "frontal" para móvil
-    if (cameras.length <= 1) {
-      const optBack = document.createElement('option');
-      optBack.value = 'environment';
-      optBack.textContent = '📷 Cámara trasera';
-      select.appendChild(optBack);
-
-      const optFront = document.createElement('option');
-      optFront.value = 'user';
-      optFront.textContent = '🤳 Cámara frontal';
-      select.appendChild(optFront);
-    }
   } catch (e) {
     console.warn('No se pudieron enumerar cámaras:', e.message);
   }
@@ -140,8 +118,8 @@ async function startCamera() {
   // Construir constraints según el tipo de fuente
   let constraints;
   // En móvil pedir resolución más baja para reducir carga
-  const idealW = IS_MOBILE ? 480 : 640;
-  const idealH = IS_MOBILE ? 360 : 480;
+  const idealW = 960;
+  const idealH = 720;
 
   if (source === 'environment' || source === 'user') {
     constraints = {
@@ -189,6 +167,7 @@ async function startCamera() {
 
     return true;
   } catch (e) {
+    stopCamera();
     showAlert(`Error de cámara: ${e.message}`, 'danger');
     return false;
   }
@@ -213,84 +192,82 @@ function stopCamera() {
    ══════════════════════════════════════════════════════════════════════════════ */
 
 let _loopRunning = false;
-let _frameCount   = 0;       // Contador de frames para skip
-let _lastTracked  = [];      // Últimas detecciones trackeadas (reuso entre frames)
-let _fpsSmooth    = 0;       // FPS suavizado (media móvil)
+let epoch = 0, lastSample = 0;
+const snapshot = document.createElement('canvas');
+let editing = false, first = null;
 
 async function detectionLoop() {
   if (!state.running) { _loopRunning = false; return; }
   _loopRunning = true;
-
-  if (state.paused || !video) {
-    requestAnimationFrame(detectionLoop);
-    return;
-  }
-
-  const t0 = performance.now();
-
-  _frameCount++;
-  const runInference = (_frameCount % SKIP_FRAMES === 0);
-
-  if (runInference && detector.ready) {
+  const token = epoch;
+  const now = performance.now();
+  if (!state.paused && !document.hidden && video?.readyState >= 2 &&
+      now-lastSample >= (IS_MOBILE ? 90 : 50)) {
     try {
-      // 1. Detección ONNX
-      const detections = await detector.detect(video, canvas.width, canvas.height);
-
-      // 2. Tracking
-      _lastTracked = tracker.update(detections);
-
-      // 3. Conteo
-      counter.process(_lastTracked);
-    } catch (e) {
-      console.error('[DetectionLoop] Error en detección:', e);
+      if (canvas.width!==video.videoWidth || canvas.height!==video.videoHeight) {
+        throw Error('Ha cambiado el encuadre. Revisa los accesos antes de reiniciar.');
+      }
+      if (snapshot.width!==canvas.width || snapshot.height!==canvas.height) {
+        snapshot.width=canvas.width;
+        snapshot.height=canvas.height;
+      }
+      snapshot.getContext('2d').drawImage(video,0,0);
+      const detections = await detector.detect(snapshot,canvas.width,canvas.height);
+      if (token===epoch && state.running && !state.paused) {
+        const tracked=tracker.update(detections,now);
+        if (!editing) counter.process(tracked);
+        ctx.drawImage(snapshot,0,0);
+        drawAnnotations(ctx,tracked);
+        state.fps=lastSample ? Math.round(1000/(now-lastSample)) : 0;
+        lastSample=now;
+        $('fps-badge').textContent=state.fps+' fps';
+        $('live').textContent=tracked.length+' visibles · '+state.crossLog.length+' cruces · '+state.fps+' fps';
+      }
+    } catch (error) {
+      if (token===epoch) {
+        stopCounting();
+        showAlert(error.message,'danger',6000);
+      }
     }
   }
-
-  // 4. Dibujar frame + anotaciones (reusa _lastTracked cuando se salta inferencia)
-  ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-  drawAnnotations(ctx, _lastTracked);
-
-  // 5. FPS (media móvil para lectura estable)
-  const elapsed = performance.now() - t0;
-  const instantFps = 1000 / Math.max(elapsed, 1);
-  _fpsSmooth = _fpsSmooth === 0 ? instantFps : _fpsSmooth * 0.8 + instantFps * 0.2;
-  state.fps = Math.round(_fpsSmooth);
-
-  // 6. Actualizar UI
-  updateUI();
-
-  requestAnimationFrame(detectionLoop);
+  setTimeout(()=>requestAnimationFrame(detectionLoop), detector.backend==="wasm" ? 65 : 16);
 }
 
-
-/* ══════════════════════════════════════════════════════════════════════════════
-   Dibujo sobre canvas
-   ══════════════════════════════════════════════════════════════════════════════ */
-
 function drawAnnotations(ctx, tracked) {
-  const lineX = counter.lineX;
-  const h = canvas.height;
-
-  // ── Línea de conteo ────────────────────────────────────────────────
-  ctx.beginPath();
-  ctx.moveTo(lineX, 0);
-  ctx.lineTo(lineX, h);
-  ctx.strokeStyle = '#00ffff';
-  ctx.lineWidth   = 3;
-  ctx.stroke();
-
-  // Flechas de dirección
-  ctx.font = 'bold 12px system-ui, sans-serif';
-  ctx.fillStyle = '#00ff00';
-  ctx.fillText('→ Entrada', lineX + 6, 18);
-  ctx.fillStyle = '#ff4444';
-  ctx.fillText('← Salida', lineX - 75, 38);
+  ctx.save();
+  ctx.lineWidth=Math.max(3,canvas.width/240);
+  ctx.strokeStyle=ctx.fillStyle='#39f8da';
+  ctx.shadowColor='#000';
+  ctx.shadowBlur=4;
+  for (const {id,x,y,dx,dy,nx,ny} of counter.segments()) {
+    ctx.beginPath();
+    ctx.moveTo(x,y);
+    ctx.lineTo(x+dx,y+dy);
+    ctx.stroke();
+    ctx.save();
+    ctx.translate(x+dx/2,y+dy/2);
+    ctx.font='bold '+Math.max(20,canvas.width/32)+'px system-ui';
+    ctx.fillText('A'+id,6,-10);
+    ctx.rotate(Math.atan2(ny,nx));
+    ctx.beginPath();
+    ctx.moveTo(32,0);ctx.lineTo(0,-12);ctx.lineTo(0,12);ctx.fill();
+    ctx.restore();
+  }
+  if (first) {
+    ctx.beginPath();ctx.arc(first[0]*canvas.width,first[1]*canvas.height,10,0,2*Math.PI);ctx.fill();
+  }
+  ctx.restore();
 
   // ── Detecciones ────────────────────────────────────────────────────
   for (const det of tracked) {
     const [x1, y1, x2, y2] = det.bbox;
     const color = det.color;
 
+    ctx.beginPath();
+    for (const [x,y] of det.track.path) ctx.lineTo(x,y);
+    ctx.strokeStyle=color;
+    ctx.lineWidth=3;
+    ctx.stroke();
     // Bbox
     ctx.strokeStyle = color;
     ctx.lineWidth   = 2;
@@ -304,9 +281,9 @@ function drawAnnotations(ctx, tracked) {
 
     // Etiqueta con fondo
     const label   = `${det.label} #${det.trackId} ${det.confidence.toFixed(2)}`;
-    ctx.font      = '11px system-ui, sans-serif';
+    ctx.font      = 'bold 16px system-ui';
     const metrics = ctx.measureText(label);
-    const lh      = 16;
+    const lh      = 21;
     const ly      = Math.max(y1 - lh, 0);
 
     ctx.fillStyle = color;
@@ -367,6 +344,7 @@ function updateUI() {
     totalIn  += c.in;
     totalOut += c.out;
 
+    if (barEl && !c.total) barEl.style.width='0';
     if (barEl && c.total > 0) {
       barEl.style.width = `${Math.round((c.in / c.total) * 100)}%`;
     }
@@ -382,6 +360,14 @@ function updateUI() {
 
   // Tabla resumen
   updateTable(counts);
+  $('routes').replaceChildren();
+  if (!counter.routes.size) $('routes').textContent='Sin entradas enlazadas con una salida.';
+  for (const [key,n] of counter.routes) {
+    const [a,b,cat]=key.split(',');
+    const row=document.createElement('p');
+    row.textContent='A'+a+' → A'+b+' · '+CAT_LABELS[cat]+' · '+n;
+    $('routes').append(row);
+  }
 
   // Slider de línea (no actualizar si se está arrastrando)
   const slider = $('line-slider');
@@ -444,8 +430,14 @@ async function startCounting() {
   if (state.running) return;
 
   showAlert('Iniciando cámara…', 'info', 2000);
+  if (state.crossLog.length && !confirm('La nueva sesión borrará los resultados. ¿Continuar?')) return;
+  $('btn-start').disabled=true;
   const ok = await startCamera();
-  if (!ok) return;
+  if (!ok) { $('btn-start').disabled=false; return; }
+  clearStudy();
+  video.srcObject.getVideoTracks()[0].onended=stopCounting;
+  $('video-card').scrollIntoView({block:'nearest'});
+  $('camera-select').disabled=true;
 
   state.running = true;
   state.paused  = false;
@@ -459,11 +451,19 @@ async function startCounting() {
 
 function pauseCounting() {
   if (!state.running) return;
+  epoch++;
+  tracker.tracks.clear();
+  lastSample=0;
   state.paused = !state.paused;
   updateStatusUI(state.paused ? 'paused' : 'running');
 }
 
 function stopCounting() {
+  epoch++;
+  $('camera-select').disabled=false;
+  editing=false;
+  first=null;
+  $('add').textContent='+ Acceso';
   state.running = false;
   state.paused  = false;
   stopCamera();
@@ -472,11 +472,18 @@ function stopCounting() {
 
 function resetCounters() {
   if (!confirm('¿Reiniciar todos los contadores?')) return;
+  clearStudy();
+  showAlert('Contadores reiniciados', 'success');
+}
+
+function clearStudy() {
+  epoch++;
+  lastSample=0;
+  $('live').textContent='';
   counter.reset();
   tracker.reset();
   state.crossLog = [];
   updateUI();
-  showAlert('Contadores reiniciados', 'success');
 }
 
 
@@ -487,23 +494,73 @@ function resetCounters() {
 function onLineSlider(value) {
   const pos = parseInt(value, 10) / 100;
   $('line-val').textContent = value + '%';
-  clearTimeout(_lineDebounce);
-  _lineDebounce = setTimeout(() => {
-    counter.setLinePosition(pos);
-  }, 50);
+  if (state.crossLog.length && !confirm('Cambiar la línea borra los resultados. ¿Continuar?')) {
+    $('line-val').textContent=Math.round(counter.linePos*100)+'%';
+    updateUI();
+    return;
+  }
+  counter.linePos=pos;
+  clearStudy();
 }
 
+function configureGates() {
+  function guide() {
+    $('simple').hidden=counter.gates.length>0 || editing;
+    $('add').textContent=editing?'Cancelar':'+ Acceso';
+    $('guide').textContent=editing ?
+      (first?'Toca el extremo final.':'Toca el primer extremo. Conteo suspendido.') :
+      'La flecha marca la entrada. Para una rotonda, apunta todas hacia el centro.';
+    if (state.running && snapshot.width===canvas.width && snapshot.height===canvas.height) {
+      ctx.drawImage(snapshot,0,0);
+      drawAnnotations(ctx,[]);
+    }
+  }
+  function change(fn) {
+    if (state.crossLog.length && !confirm('Editar accesos borra el aforo. ¿Continuar?')) return;
+    fn();
+    first=null;
+    editing=false;
+    guide();
+    clearStudy();
+  }
+  $('add').onclick=()=>{
+    if (!state.running) return showAlert('Inicia la cámara primero');
+    editing=!editing;
+    first=null;
+    tracker.tracks.clear();
+    guide();
+  };
+  $('video-canvas').onclick=e=>{
+    if (!editing) return;
+    const r=e.currentTarget.getBoundingClientRect();
+    const point=[(e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height];
+    if (!first) {first=point;guide();return;}
+    if (Math.hypot(first[0]-point[0],first[1]-point[1])<.04)
+      return showAlert('Separa más los extremos');
+    change(()=>counter.gates.push([...first,...point]));
+  };
+  $('undo').onclick=()=>counter.gates.length && change(()=>counter.gates.pop());
+  $('flip').onclick=()=>counter.gates.length && change(()=>{
+    const [a,b,c,d]=counter.gates.pop();
+    counter.gates.push([c,d,a,b]);
+  });
+  document.addEventListener('visibilitychange',()=>{
+    if (document.hidden && state.running && !state.paused) pauseCounting();
+  });
+}
 
 /* ══════════════════════════════════════════════════════════════════════════════
    Registro de cruces y exportación CSV
    ══════════════════════════════════════════════════════════════════════════════ */
 
-function logCross(categoria, direction, trackId) {
+function logCross(categoria, direction, trackId, hit, origin) {
   const now    = new Date();
   const counts = counter.getCounts();
   const cat    = counts[categoria] || { in: 0, out: 0, total: 0 };
 
   state.crossLog.push({
+    trackId, gate:hit.gate, origin:origin?.gate ?? '',
+    seconds:origin ? ((hit.time-origin.time)/1000).toFixed(2) : '',
     fecha:       now.toISOString().slice(0, 10),
     hora:        now.toTimeString().slice(0, 8),
     tipo:        categoria,
@@ -516,6 +573,13 @@ function logCross(categoria, direction, trackId) {
     longitude:   state.location.lng ?? '',
     sesion_id:   state.sessionId,
   });
+  updateUI();
+}
+
+function csvCell(value) {
+  let s=String(value);
+  if (typeof value==='string' && /^\s*[=+@-]/.test(s)) s="'"+s;
+  return '"'+s.replaceAll('"','""')+'"';
 }
 
 function exportCSV() {
@@ -524,14 +588,14 @@ function exportCSV() {
   const ts     = now.toISOString().slice(0, 19).replace(/[:-]/g, '');
 
   // ── Registros individuales (un row por cada cruce) ──
-  let csv = 'fecha,hora,tipo,direccion,total_tipo,total_entrada,total_salida,ubicacion,latitude,longitude,sesion_id\n';
+  let csv = 'fecha,hora,tipo,direccion,total_tipo,total_entrada,total_salida,ubicacion,latitude,longitude,sesion_id,id_objeto,acceso,origen,duracion_s\n';
 
   for (const row of state.crossLog) {
     csv += [
       row.fecha, row.hora, row.tipo, row.direccion,
       row.total_tipo, row.total_dir0, row.total_dir1,
-      row.ubicacion, row.latitude, row.longitude, row.sesion_id,
-    ].join(',') + '\n';
+      row.ubicacion, row.latitude, row.longitude, row.sesion_id,row.trackId,row.gate,row.origin,row.seconds,
+    ].map(csvCell).join(',') + '\n';
   }
 
   // ── Resumen por categoría al final ──
@@ -551,7 +615,7 @@ function exportCSV() {
       state.location.lat ?? '',
       state.location.lng ?? '',
       state.sessionId,
-    ].join(',') + '\n';
+    ].map(csvCell).join(',') + '\n';
   });
 
   // Fila total
@@ -563,7 +627,7 @@ function exportCSV() {
     state.location.lat ?? '',
     state.location.lng ?? '',
     state.sessionId,
-  ].join(',') + '\n';
+  ].map(csvCell).join(',') + '\n';
 
   // Descargar
   const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
@@ -730,8 +794,9 @@ function showAlert(message, type = 'info', duration = 3000) {
   div.className = `alert alert-${type} animate-fade-up`;
   div.innerHTML = `
     <svg class="alert-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor">${iconMap[type] || iconMap.info}</svg>
-    <div class="alert-content">${message}</div>
+    <div class="alert-content"></div>
     <button class="alert-dismiss" onclick="this.parentElement.remove()">&times;</button>`;
+  div.querySelector(".alert-content").textContent=message;
   container.appendChild(div);
 
   if (duration > 0) setTimeout(() => div.remove(), duration);
@@ -743,6 +808,7 @@ function showAlert(message, type = 'info', duration = 3000) {
    ══════════════════════════════════════════════════════════════════════════════ */
 
 function bindEvents() {
+  configureGates();
   $('btn-start')?.addEventListener('click', startCounting);
   $('btn-pause')?.addEventListener('click', pauseCounting);
   $('btn-stop')?.addEventListener('click', stopCounting);
@@ -752,5 +818,5 @@ function bindEvents() {
   $('btn-set-location')?.addEventListener('click', setLocationManual);
   $('btn-theme')?.addEventListener('click', toggleTheme);
 
-  $('line-slider')?.addEventListener('input', (e) => onLineSlider(e.target.value));
+  $('line-slider')?.addEventListener('change', (e) => onLineSlider(e.target.value));
 }

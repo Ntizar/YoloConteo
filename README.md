@@ -2,7 +2,7 @@
 
 <div align="center">
 
-![YOLOv8](https://img.shields.io/badge/YOLOv8n-ONNX-purple)
+![YOLO26](https://img.shields.io/badge/YOLO26n-ONNX-purple)
 ![WebGPU](https://img.shields.io/badge/WebGPU-Acelerado-orange)
 ![License](https://img.shields.io/badge/License-AGPL--3.0-blue)
 
@@ -19,7 +19,7 @@ Creado por **David Antizar**
 
 ## ¿Qué es YoloConteo?
 
-YoloConteo es una app web que **detecta y cuenta personas, coches, motos, bicicletas, autobuses y camiones** que cruzan una línea virtual en la imagen de la cámara.
+YoloConteo es una app web que **detecta y cuenta personas, coches, motos, bicicletas, autobuses y camiones** que cruzan una o varias líneas virtuales en la imagen de la cámara.
 
 Lo que la hace especial:
 
@@ -28,21 +28,17 @@ Lo que la hace especial:
 - **La IA corre en tu dispositivo** usando la GPU local vía WebGPU (o WASM como fallback).
 - **Desplegada en Vercel** — accesible desde cualquier lugar con una URL.
 
-El modelo de detección es [YOLOv8n](https://github.com/ultralytics/ultralytics) convertido a ONNX (~12 MB), que se descarga una vez y queda en caché del navegador.
+La web intenta cargar [YOLO26n](https://huggingface.co/onnx-community/yolo26n-ONNX) y utiliza YOLOv8n si el primero no se descarga o no se inicializa. El panel indica el modelo y el motor activos.
 
----
+## Aforos en carretera, acera y rotonda
 
-## ¿Cómo funciona?
+1. Fija la cámara y pulsa **Iniciar**. Mantén la pestaña visible. Al ocultarla se pausa el conteo.
+2. Para una sección vertical usa el deslizador. Para una sección oblicua o varios ramales, pulsa **+ Acceso** y toca los dos extremos de cada sección. El primer acceso sustituye a la línea vertical.
+3. En una rotonda cubre ambos sentidos de cada ramal. Apunta las flechas hacia el interior con **Invertir último**. Evita solapar accesos. Reinicia los contadores una vez terminado el montaje.
+4. Cada paso hacia la flecha suma una entrada (0). El sentido opuesto suma una salida (1). Un recorrido completo suma dos cruces. Solo se enlaza la última entrada con la siguiente salida del mismo ID, incluidos retornos al mismo ramal.
+5. Exporta antes de editar o cerrar. El CSV incluye hora local, ID temporal, acceso, origen y segundos entre cruces. Los recorridos se agrupan por clase. Las trazas en pantalla muestran las últimas 90 detecciones. No se archivan imágenes ni se identifican personas.
 
-1. Abres el enlace en Chrome o Edge (móvil o PC).
-2. Permites acceso a la cámara.
-3. Ajustas la línea de conteo con el slider.
-4. La app detecta objetos en tiempo real y cuenta cada cruce en ambas direcciones.
-5. Puedes exportar los datos a CSV y geolocalizarte con GPS.
-
-```
-Cámara → YOLOv8n (ONNX/WebGPU) → Tracker IoU → Contador bidireccional → Resultados en pantalla
-```
+La cámara fija y el encuadre constante son importantes. Las pausas cortan los recorridos. Al cambiar de cámara vuelve a comprobar las líneas. Los ID caducan tras 1,5 s sin detección y se descartan cruces interpolados sobre huecos superiores a 1 s. La asociación por movimiento puede intercambiar ID en aglomeraciones.
 
 | Objeto     | Emoji |
 |------------|-------|
@@ -57,12 +53,9 @@ Cámara → YOLOv8n (ONNX/WebGPU) → Tracker IoU → Contador bidireccional →
 
 ## Rendimiento
 
-| Backend | FPS esperados | Requisito |
-|---------|--------------|-----------|
-| **WebGPU** | 20-40+ fps | Chrome/Edge 113+ |
-| **WASM** (fallback) | 5-15 fps | Cualquier navegador moderno |
+Los fps mostrados miden la frecuencia de análisis. Verifica una muestra manual por ramal, clase y sentido, especialmente con vista cenital, poca luz, objetos pequeños o tráfico rápido. Compara los recorridos completos con los observados antes de usar los resultados para dimensionar infraestructura. El sistema no estima velocidades ni distancias físicas.
 
-En móvil se optimiza automáticamente saltando frames de inferencia para mantener fluidez.
+Pruebas de seguimiento y aforo con Node.js 20 o superior mediante `node --test tests/traffic.cjs`.
 
 ---
 
@@ -93,9 +86,9 @@ Abre `http://localhost:8000` en Chrome o Edge.
 
 ## Despliegue en producción
 
-La carpeta `web/` es completamente autocontenida (HTML + JS + CSS + modelo ONNX). Sirve como sitio estático en cualquier hosting:
+Ejecuta `node prepare-model.mjs` desde la raíz antes de servir `web/` para incluir YOLO26n. Vercel lo ejecuta al compilar. El script valida el SHA-256 antes de guardar el modelo. Si falla, la copia incluida de YOLOv8n sigue disponible. El navegador necesita conexión para las bibliotecas externas.
 
-- **Vercel** (usado actualmente): conecta el repo, directorio de publicación `web/`, sin build command.
+- **Vercel** (usado actualmente): conecta el repo, directorio de publicación `web/`, con el comando de compilación de `vercel.json`.
 - **Netlify**: mismo proceso que Vercel.
 - **GitHub Pages**: `git subtree push --prefix web origin gh-pages`
 
@@ -109,8 +102,8 @@ La carpeta `web/` es completamente autocontenida (HTML + JS + CSS + modelo ONNX)
 YoloConteo/
 ├── web/                    # ★ App web — despliega esta carpeta
 │   ├── index.html          #   Interfaz (Ntizar Design System)
-│   ├── detector.js         #   YOLOv8n inferencia ONNX (WebGPU/WASM)
-│   ├── tracker.js          #   Tracking por IoU
+│   ├── detector.js         #   YOLO26n y YOLOv8n, inferencia ONNX (WebGPU/WASM)
+│   ├── tracker.js          #   Tracking por posición prevista
 │   ├── counter.js          #   Conteo bidireccional por cruce de línea
 │   ├── app.js              #   Orquestación: cámara, UI, GPS, mapa, CSV
 │   ├── ntizar.css          #   Estilos
