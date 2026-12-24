@@ -41,10 +41,11 @@ Ajusta el umbral de confianza antes de iniciar. El cronómetro indica tiempo act
 ## Aforos en carretera, acera y rotonda
 
 1. Fija la cámara y pulsa **Iniciar**. Mantén la pestaña visible. Al ocultarla se pausa el conteo.
-2. Para una sección vertical usa el deslizador. Para una sección oblicua o varios ramales, pulsa **+ Acceso** y toca los dos extremos de cada sección. El primer acceso sustituye a la línea vertical.
-3. En una rotonda cubre ambos sentidos de cada ramal. Apunta las flechas hacia el interior con **Invertir último**. Evita solapar accesos. Reinicia los contadores una vez terminado el montaje.
-4. Cada paso hacia la flecha suma una entrada (0). El sentido opuesto suma una salida (1). Un recorrido completo suma dos cruces. Solo se enlaza la última entrada con la siguiente salida del mismo ID, incluidos retornos al mismo ramal.
-5. Exporta antes de editar o cerrar. El CSV incluye hora local, ID temporal, acceso, origen y segundos entre cruces. Los recorridos se agrupan por clase. Las trazas en pantalla muestran las últimas 90 detecciones. No se archivan imágenes ni se identifican personas.
+2. **Una barra (por defecto).** Ya hay una barra vertical: mueve **Posición de la barra** hasta que cruce la calzada y listo. La flecha marca hacia dónde suma «→ derecha»; el otro sentido suma «← izquierda».
+3. **Varios accesos (opcional).** Para una sección oblicua o una rotonda cambia a **Varios accesos**, pulsa **+ Acceso** y toca los dos extremos de cada sección. El primer acceso sustituye a la barra vertical.
+4. En una rotonda cubre ambos sentidos de cada ramal. Apunta las flechas hacia el interior con **Invertir último**. Evita solapar accesos. Reinicia los contadores una vez terminado el montaje.
+5. Cada paso hacia la flecha suma una entrada (0). El sentido opuesto suma una salida (1). Un recorrido completo suma dos cruces. Solo se enlaza la última entrada con la siguiente salida del mismo ID, incluidos retornos al mismo ramal.
+6. Exporta antes de editar o cerrar. El CSV incluye hora local, ID temporal, acceso, origen y segundos entre cruces. Los recorridos se agrupan por clase. Las trazas en pantalla muestran las últimas 90 detecciones. No se archivan imágenes ni se identifican personas.
 
 La cámara fija y el encuadre constante son importantes. Las pausas cortan los recorridos. Al cambiar de cámara vuelve a comprobar las líneas. Los ID caducan tras 1,5 s sin detección y se descartan cruces interpolados sobre huecos superiores a 1 s. La asociación por movimiento puede intercambiar ID en aglomeraciones.
 

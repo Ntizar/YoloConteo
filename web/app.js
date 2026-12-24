@@ -32,6 +32,8 @@ let semaforos = [];           // Semaforo[]
 let semaforosNorm = [];       // ROIs normalizadas persistidas
 let semaforosAuto = true;     // YOLO propone semáforos
 let umbralQuieto = 3;         // km/h
+let modo = 'barra';           // 'barra' (una línea) | 'accesos' (varios ramales / rotonda)
+let guiaGates = () => {};     // actualiza la guía de edición (la define configureGates)
 let video, canvas, ctx;
 let map, mapMarker;
 
@@ -61,6 +63,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   calibracion = new Calibracion();
   cargarPersistencia();
   setupPanel();
+  aplicarModo();
   updateUI();
   enumerateCameras();
   if (typeof ort==='undefined' && document.readyState!=='complete')
@@ -481,7 +484,9 @@ function updateStatusUI(status) {
     $('live').textContent='';
     $('fps-badge').textContent='— fps';
     $('simple').hidden=!!counter.gates.length;
-    $('guide').textContent='Inicia la cámara fija y comprueba los accesos antes de medir.';
+    $('guide').textContent = modo==='accesos'
+      ? 'Inicia la cámara fija y comprueba los accesos antes de medir.'
+      : 'Inicia la cámara fija. La barra vertical ya está lista: mueve el deslizador hasta que cruce la calzada.';
     updateAnaliticaUI();
   }
   const btnStart = $('btn-start');
@@ -614,7 +619,51 @@ function onLineSlider(value) {
   clearStudy();
 }
 
+/* ── Modo de aforo: una barra (por defecto) o varios accesos ─────────────── */
+
+function aplicarModo() {
+  const accesos = modo === 'accesos';
+  const mb = $('modo-barra'), ma = $('modo-accesos');
+  if (!mb || !ma) return;
+  mb.classList.toggle('on', !accesos);
+  ma.classList.toggle('on', accesos);
+  mb.setAttribute('aria-pressed', String(!accesos));
+  ma.setAttribute('aria-pressed', String(accesos));
+  for (const id of ['add','flip','undo','btn-semaforo','btn-recorridos','origen-destino'])
+    $(id).hidden = !accesos;
+  $('ejemplo-barra').hidden = accesos;
+  $('ejemplo-accesos').hidden = !accesos;
+  $('ejemplo-pie').textContent = accesos ? 'Ejemplo · Varios accesos (glorieta)' : 'Ejemplo · Una barra';
+  $('lbl-in').textContent = accesos ? 'Entradas' : '→ derecha';
+  $('lbl-out').textContent = accesos ? 'Salidas' : '← izquierda';
+  $('th-in').textContent = accesos ? 'Entran' : '→';
+  $('th-out').textContent = accesos ? 'Salen' : '←';
+}
+
+function setModo(nuevo) {
+  if (nuevo === modo) return;
+  if (nuevo === 'barra' && counter.gates.length) {
+    if (!confirm('«Una barra» quita los accesos dibujados y borra el aforo. ¿Continuar?')) return;
+    counter.gates = [];
+    editing = false; first = null; editMode = 'gates';
+    clearStudy();
+  }
+  modo = nuevo;
+  guardarConfig();
+  aplicarModo();
+  if (state.running) updateStatusUI(state.paused ? 'paused' : 'running');
+  guiaGates();
+  showAlert(modo === 'accesos'
+    ? 'Varios accesos: añade un acceso por ramal con «+ Acceso».'
+    : 'Una barra: todo lo que la cruza ya cuenta.', 'info');
+}
+
 function configureGates() {
+  function guiaBase() {
+    return modo==='accesos'
+      ? 'Dibuja un acceso por ramal con «+ Acceso». La flecha marca la entrada; en una rotonda, apúntalas todas hacia el centro.'
+      : 'La barra ya cuenta todo lo que la cruza. Mueve el deslizador para colocarla sobre la calzada.';
+  }
   function guide() {
     clock(state.running && !state.paused && !editing);
     $('flip').disabled=$('undo').disabled=!counter.gates.length || editing;
@@ -631,12 +680,13 @@ function configureGates() {
           ? (first?'Toca la esquina opuesta.':'Toca una esquina del semáforo. Conteo suspendido.')
           : editing
             ? (first?'Toca el extremo final.':'Toca el primer extremo. Conteo suspendido.')
-            : 'La flecha marca la entrada. Para una rotonda, apunta todas hacia el centro.';
+            : guiaBase();
     if (state.running && snapshot.width===canvas.width && snapshot.height===canvas.height) {
       ctx.drawImage(snapshot,0,0);
       drawAnnotations(ctx,[]);
     }
   }
+  guiaGates = guide;
   function change(fn) {
     if (state.crossLog.length && !confirm('Editar accesos borra el aforo. ¿Continuar?')) return;
     fn();
@@ -646,12 +696,12 @@ function configureGates() {
     guide();
     clearStudy();
   }
-  function toggleModo(modo) {
+  function toggleModo(m) {
     if (!state.running) return showAlert('Inicia la cámara primero');
-    if (editing && editMode===modo) { editing=false; editMode='gates'; first=null; puntosCalib=[]; }
+    if (editing && editMode===m) { editing=false; editMode='gates'; first=null; puntosCalib=[]; }
     else {
-      editing=true; editMode=modo; first=null;
-      if (modo==='calibrar') puntosCalib=[];
+      editing=true; editMode=m; first=null;
+      if (m==='calibrar') puntosCalib=[];
       tracker.tracks.clear();
     }
     guide();
@@ -810,7 +860,7 @@ function guardarSemaforos() {
   try { localStorage.setItem(LS_SEM,JSON.stringify(semaforosNorm)); } catch {}
 }
 function guardarConfig() {
-  try { localStorage.setItem(LS_CFG,JSON.stringify({semaforosAuto,umbralQuieto})); } catch {}
+  try { localStorage.setItem(LS_CFG,JSON.stringify({semaforosAuto,umbralQuieto,modo})); } catch {}
 }
 function rehidratarSemaforos(w,h) {
   semaforos=semaforosNorm.map((n,i)=>{
@@ -825,6 +875,10 @@ function cargarPersistencia() {
   try {
     const j=JSON.parse(localStorage.getItem(LS_CFG));
     if (j) { semaforosAuto=j.semaforosAuto!==false; umbralQuieto=j.umbralQuieto||3; }
+  } catch {}
+  try {
+    const j=JSON.parse(localStorage.getItem(LS_CFG));
+    if (j && j.modo==='accesos') modo='accesos';
   } catch {}
 }
 
@@ -898,7 +952,8 @@ async function analizarEscena() {
       (datos.suelo.ancho_m?', '+datos.suelo.ancho_m+'×'+datos.suelo.fondo_m+' m':'')+')');
   }
   if (datos.accesos.length) {
-    if (!counter.gates.length) {
+    if (modo!=='accesos') aplicados.push(datos.accesos.length+' accesos (cámbialos en «Varios accesos»)');
+    else if (!counter.gates.length) {
       for (const a of datos.accesos) counter.gates.push([a.p1[0]*w,a.p1[1]*h,a.p2[0]*w,a.p2[1]*h]);
       aplicados.push(datos.accesos.length+' accesos');
     } else aplicados.push(datos.accesos.length+' accesos propuestos (ya hay accesos)');
@@ -1294,6 +1349,8 @@ function bindEvents() {
   $('btn-gps')?.addEventListener('click', requestGPS);
   $('btn-set-location')?.addEventListener('click', setLocationManual);
   $('btn-theme')?.addEventListener('click', toggleTheme);
+  $('modo-barra')?.addEventListener('click', () => setModo('barra'));
+  $('modo-accesos')?.addEventListener('click', () => setModo('accesos'));
 
   $('line-slider')?.addEventListener('change', (e) => onLineSlider(e.target.value));
 }

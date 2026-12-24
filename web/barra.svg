@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 460">
+<defs>
+<pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse"><path d="M32 0H0V32" fill="none" stroke="#1b3040"/></pattern>
+<g id="car"><rect x="-18" y="-9" width="36" height="18" rx="5" fill="currentColor"/><path d="M-11 -7H9L13 0 9 7H-11L-13 0Z" fill="#102537"/><rect x="-7" y="-7" width="13" height="14" fill="currentColor"/></g>
+</defs>
+<path fill="url(#grid)" d="M0 0H840V460H0Z"/>
+<rect x="0" y="110" width="840" height="240" fill="#192d3c"/>
+<path d="M0 110H840M0 350H840" stroke="#637889" stroke-width="3"/>
+<path d="M0 230H840" stroke="#7993a6" stroke-width="3" stroke-dasharray="22 16"/>
+<path d="M0 90H840M0 370H840" stroke="#223b4c" stroke-width="12"/>
+<path d="M0 402H840" stroke="#637889" stroke-width="2" stroke-dasharray="3 10"/>
+<path d="M420 72V388" stroke="#39f8da" stroke-width="4" stroke-linecap="round"/>
+<path d="M456 230l-36-14v28z" fill="#39f8da"/>
+<text x="432" y="210" font-family="monospace" font-size="22" fill="#92d7e6">A1</text>
+<use href="#car" color="#62e6fa" transform="translate(312 170)"/>
+<use href="#car" color="#97adbb" transform="translate(566 170)"/>
+<use href="#car" color="#62e6fa" transform="translate(292 290) rotate(180)"/>
+<use href="#car" color="#ffcc5e" transform="translate(560 290) rotate(180)"/>
+</svg>

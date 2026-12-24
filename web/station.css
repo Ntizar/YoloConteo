@@ -39,6 +39,12 @@ time,#status-badge,#trips,.strip,#line-val,td:not(:first-child),b,#pct,#example 
 canvas{display:block;width:auto;max-width:100%;max-height:62svh;touch-action:manipulation}
 .strip{padding:12px 18px;flex-wrap:wrap;font-size:12px;border-block:1px solid var(--line)}
 .pad{padding:16px 18px}
+.modes{display:flex;gap:0;width:max-content;max-width:100%;margin-bottom:12px;border:1px solid var(--line);border-radius:5px;overflow:hidden}
+.modes .modo{border:0;border-radius:0;min-height:36px;font-size:13px;flex:1;white-space:nowrap}
+.modes .modo+.modo{border-left:1px solid var(--line)}
+.modes .modo.on{background:var(--cyan);color:var(--bg);font-weight:700}
+strong{font-weight:600}
+#vel-registro+p{color:var(--muted)}
 #simple{margin-top:12px;font-size:13px}
 input{accent-color:var(--cyan)}
 input[type=range]{flex:1;min-width:0;height:30px}
